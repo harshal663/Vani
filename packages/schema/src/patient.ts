@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DraftStatusEnum, PatientStateEnum, ProviderModeEnum } from './enums.js';
 
 export const AudioEncodingEnum = z.enum([
+  'WAV',
   'WEBM_OPUS',
   'LINEAR16',
   'OGG_OPUS',
@@ -48,8 +49,8 @@ export type PatientDraft = z.infer<typeof PatientDraftSchema>;
 
 export const PatientTranscribeRequestSchema = z.object({
   audioBase64: z.string().min(1).max(6_000_000).optional(),
-  encoding: AudioEncodingEnum.default('WEBM_OPUS'),
-  sampleRateHertz: z.number().int().min(8000).max(48000).default(16000),
+  encoding: AudioEncodingEnum.default('WAV'),
+  sampleRateHertz: z.number().int().min(8000).max(48000).default(24000),
   durationSeconds: z.number().positive().max(55),
   languageCode: z.literal('mr-IN').default('mr-IN'),
   mockTranscript: z.string().max(2000).optional(),
@@ -63,8 +64,12 @@ export const PatientTranscribeResponseSchema = z.object({
   status: PatientStateEnum,
   transcript: z.string(),
   languageCode: z.literal('mr-IN'),
-  model: z.literal('latest_long'),
-  confidence: z.number().min(0).max(1),
+  provider: z.string(),
+  model: z.string(),
+  confidence: z.number().min(0).max(1).nullable(),
+  confidenceAvailable: z.boolean(),
+  audioDurationSeconds: z.number().nonnegative().nullable(),
+  latencyMs: z.number().nonnegative(),
   providerMode: ProviderModeEnum,
   fallbackUsed: z.boolean(),
   billableSeconds: z.number().int().nonnegative(),
