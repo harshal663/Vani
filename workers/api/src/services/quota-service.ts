@@ -15,7 +15,10 @@ export class QuotaService {
     switch (service) {
       case 'stt':
         return {
-          limit: this.config.quotaSttMonthlySeconds,
+          // Live Meta Muse is metered without a guaranteed free tier: enforce quotaMuseMonthlySeconds (default 0)
+          limit: this.config.enableLiveStt
+            ? this.config.quotaMuseMonthlySeconds
+            : this.config.quotaSttMonthlySeconds,
           unitLabel: 'billable_seconds',
           liveEnabled: this.config.enableLiveStt,
         };
@@ -35,9 +38,9 @@ export class QuotaService {
   }
 
   /**
-   * Atomically reserves monthly usage units BEFORE invoking external Google APIs.
-   * Accounts for provider billing units, retries, and concurrency via SQL atomic compare-and-increment.
-   * Throws FREE_QUOTA_EXHAUSTED (429) if the reservation would exceed configured free-tier caps.
+   * Atomically reserves monthly usage units BEFORE invoking external provider APIs.
+   * Accounts for provider billing units and concurrency via SQL atomic compare-and-increment.
+   * Rejects immediately if configured limit is 0 or exhausted.
    */
   async reserveOrThrow(service: QuotaServiceName, units: number): Promise<void> {
     if (units <= 0) return;
@@ -45,17 +48,21 @@ export class QuotaService {
     const meta = this.getLimitForService(service);
     await this.repo.ensureUsageBucket(monthKey, service, meta.limit, meta.unitLabel);
 
-    const reserved = await this.repo.reserveQuotaAtomic(monthKey, service, units);
+    const reserved = meta.limit > 0 && (await this.repo.reserveQuotaAtomic(monthKey, service, units));
     if (!reserved) {
+      const code =
+        service === 'stt' && this.config.enableLiveStt
+          ? 'SPEECH_QUOTA_EXHAUSTED'
+          : 'FREE_QUOTA_EXHAUSTED';
       throw new VaniError({
-        code: 'FREE_QUOTA_EXHAUSTED',
+        code,
         status: 429,
-        message: `Monthly free-tier internal quota exhausted for ${service.toUpperCase()}. Activate explicit fallback mode (browser speech, touch input, or text-only playback).`,
+        message: `Monthly internal quota exhausted for ${service.toUpperCase()} (limit: ${meta.limit} ${meta.unitLabel}). Activate explicit fallback mode (browser speech, touch input, or text-only playback).`,
         retryable: false,
         details: [
           {
             field: 'service',
-            code: 'FREE_QUOTA_EXHAUSTED',
+            code,
             message: `Requested ${units} ${meta.unitLabel} exceeds remaining monthly limit (${meta.limit} ${meta.unitLabel}).`,
           },
         ],
@@ -70,6 +77,7 @@ export class QuotaService {
     if (units <= 0) return true;
     const monthKey = currentMonthKey();
     const meta = this.getLimitForService(service);
+    if (meta.limit <= 0) return false;
     await this.repo.ensureUsageBucket(monthKey, service, meta.limit, meta.unitLabel);
     return this.repo.reserveQuotaAtomic(monthKey, service, units);
   }
