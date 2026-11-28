@@ -114,25 +114,49 @@ a:focus-visible {
   font-family: var(--font-display-en);
   font-size: 20px;
   font-weight: 400;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.008em;
+}
+
+.brand-en-italic {
+  font-style: italic;
+}
+
+.brand-divider {
+  width: 1px;
+  height: 16px;
+  background-color: var(--border-soft);
+}
+
+.overline-label {
+  font-family: var(--font-body);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.font-data {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .stepper {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .stepper-dots {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .step-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--r-pill);
   border: 1.5px solid var(--border-strong);
   background-color: transparent;
@@ -145,13 +169,13 @@ a:focus-visible {
 }
 
 .step-dot.is-active {
-  width: 22px;
+  width: 16px;
   background-color: var(--fathom);
   border-color: var(--fathom);
 }
 
 .stepper-label {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
@@ -206,7 +230,21 @@ a:focus-visible {
   word-break: break-word;
 }
 
-/* Surfaces & Cards */
+/* Surfaces & Cards (Aligned with Vani Clinical Dashboard) */
+.white-card {
+  background-color: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  padding: 20px;
+  color: var(--ink);
+  transition: box-shadow var(--t-std) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.white-card-active {
+  border: 2px solid var(--fathom);
+  box-shadow: var(--shadow-2);
+}
+
 .paper-card {
   background-color: var(--canvas-deep);
   border: 1px solid var(--border-soft);
@@ -217,7 +255,18 @@ a:focus-visible {
 
 .paper-card-active {
   border: 2px solid var(--fathom);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
+}
+
+.fathom-console-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  background-color: var(--fathom);
+  color: var(--on-fathom);
+  border: 1px solid var(--border-soft);
 }
 
 .outline-card {

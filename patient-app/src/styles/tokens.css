@@ -34,7 +34,7 @@
   --font-display-en: "EB Garamond", Georgia, serif;
   --font-marathi: "Noto Sans Devanagari", "Mukta", system-ui, sans-serif;
   --font-body: "Figtree", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Radius Staircase (No compound radii) */
   --r-micro: 2px;
