@@ -8,12 +8,16 @@ import { evaluateTeachbackAnswer } from '@vani/teachback';
 import { MuseSpeechToTextProvider } from '../../workers/api/src/providers/muse-stt.js';
 import {
   clearGoogleAuthTokenCache,
+  createGoogleAuthProvider,
+  GoogleLocalAccessTokenAuth,
   GoogleServiceAccountAuth,
 } from '../../workers/api/src/providers/google-auth.js';
 import {
+  createTtsProvider,
   decodeAndValidateMp3Base64,
   GoogleTtsProvider,
 } from '../../workers/api/src/providers/tts.js';
+import { parseRuntimeConfig } from '../../workers/api/src/config/env.js';
 import { buildSilentPcmWav, validatePcmWavAudio } from '../../workers/api/src/utils/wav.js';
 import { createTestContext, type TestContext } from '../fixtures/test-harness.js';
 
@@ -298,6 +302,107 @@ describe('Google OAuth 2.0 Service Account & Chirp 3 HD TTS Provider', () => {
 
     // Malformed non-MP3 bytes rejected with INVALID_PROVIDER_RESPONSE
     expect(() => decodeAndValidateMp3Base64(btoa('NOT_AN_MP3_FILE'))).toThrowError(/valid MP3/);
+  });
+
+  it('supports keyless local_access_token ADC mode with x-goog-user-project, handles expired tokens explicitly, and rejects local mode in production', async () => {
+    let capturedAuthHeader = '';
+    let capturedProjectHeader = '';
+    let capturedVoiceName = '';
+
+    const mockFetch: typeof fetch = async (_url, init) => {
+      const headers = new Headers(init?.headers);
+      capturedAuthHeader = headers.get('Authorization') ?? '';
+      capturedProjectHeader = headers.get('x-goog-user-project') ?? '';
+      const body = JSON.parse(String(init?.body)) as { voice: { name: string } };
+      capturedVoiceName = body.voice.name;
+      return new Response(JSON.stringify({ audioContent: VALID_MP3_BASE64 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const devConfig = parseRuntimeConfig({
+      DB: {} as never,
+      ENVIRONMENT: 'development',
+      ENABLE_LIVE_TTS: 'true',
+      GOOGLE_AUTH_MODE: 'local_access_token',
+      GOOGLE_ACCESS_TOKEN: 'ya29.local-adc-short-lived-token-secret',
+      GOOGLE_ACCESS_TOKEN_EXPIRES_AT: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      GOOGLE_CLOUD_PROJECT_ID: 'vani-adc-quota-project',
+    });
+
+    const tts = createTtsProvider(devConfig, mockFetch);
+    const res = await tts.synthesize({
+      text: 'नमस्कार, आज आपण वाणी प्रणालीची चाचणी करत आहोत.',
+      voiceName: 'mr-IN-Chirp3-HD-Kore',
+      languageCode: 'mr-IN',
+    });
+
+    expect(res.audioAvailable).toBe(true);
+    expect(res.providerMode).toBe('live');
+    expect(capturedAuthHeader).toBe('Bearer ya29.local-adc-short-lived-token-secret');
+    expect(capturedProjectHeader).toBe('vani-adc-quota-project');
+    expect(capturedVoiceName).toBe('mr-IN-Chirp3-HD-Kore');
+
+    // Explicitly rejects locally expired token before calling upstream TTS
+    const expiredAuth = new GoogleLocalAccessTokenAuth({
+      accessToken: 'ya29.expired-local-token',
+      environment: 'development',
+      expiresAtIso: new Date(Date.now() - 60_000).toISOString(),
+    });
+    await expect(expiredAuth.getAccessToken()).rejects.toMatchObject({
+      code: 'PROVIDER_AUTHENTICATION_FAILED',
+      status: 502,
+    });
+    await expect(expiredAuth.getAccessToken()).rejects.toThrowError(/refresh-google-local-token/);
+
+    // Explicitly handles upstream 401 expired token without leaking token value
+    const expiredUpstreamTts = createTtsProvider(devConfig, async () =>
+      new Response(JSON.stringify({ error: { code: 401, status: 'UNAUTHENTICATED' } }), { status: 401 })
+    );
+    try {
+      await expiredUpstreamTts.synthesize({
+        text: 'चाचणी',
+        voiceName: 'mr-IN-Chirp3-HD-Kore',
+        languageCode: 'mr-IN',
+      });
+      expect.unreachable('should reject expired upstream token');
+    } catch (err: unknown) {
+      const e = err as { code?: string; status?: number; message?: string };
+      expect(e.code).toBe('PROVIDER_AUTHENTICATION_FAILED');
+      expect(e.status).toBe(502);
+      expect(e.message).toContain('refresh-google-local-token.mjs');
+      expect(e.message).not.toContain('ya29.local-adc-short-lived-token-secret');
+    }
+
+    // Missing GOOGLE_ACCESS_TOKEN -> MISSING_PROVIDER_CREDENTIALS
+    const missingTokenAuth = new GoogleLocalAccessTokenAuth({
+      accessToken: '',
+      environment: 'development',
+    });
+    await expect(missingTokenAuth.getAccessToken()).rejects.toMatchObject({
+      code: 'MISSING_PROVIDER_CREDENTIALS',
+      status: 503,
+    });
+
+    // Strictly rejects local_access_token mode in production
+    const prodConfig = parseRuntimeConfig({
+      DB: {} as never,
+      ENVIRONMENT: 'production',
+      ENABLE_LIVE_TTS: 'true',
+      GOOGLE_AUTH_MODE: 'local_access_token',
+      GOOGLE_ACCESS_TOKEN: 'ya29.should-be-blocked-in-prod',
+    });
+    expect(() => createGoogleAuthProvider(prodConfig)).toThrowError(/prohibited in production/i);
+
+    const directProdAuth = new GoogleLocalAccessTokenAuth({
+      accessToken: 'ya29.should-be-blocked-in-prod',
+      environment: 'production',
+    });
+    await expect(directProdAuth.getAccessToken()).rejects.toMatchObject({
+      code: 'PROVIDER_AUTHENTICATION_FAILED',
+      status: 503,
+    });
   });
 });
 
