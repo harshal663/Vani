@@ -1,19 +1,36 @@
 {
-  "name": "vani-monorepo",
+  "name": "vani-backend",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "workers/*"
+  ],
   "scripts": {
-    "install:all": "npm --prefix apps/doctor install && npm --prefix apps/patient install",
-    "dev": "node scripts/dev.mjs",
-    "dev:doctor": "npm --prefix apps/doctor run dev",
-    "dev:patient": "npm --prefix apps/patient run dev",
-    "build": "npm --prefix apps/doctor run build && npm --prefix apps/patient run build",
-    "build:doctor": "npm --prefix apps/doctor run build",
-    "build:patient": "npm --prefix apps/patient run build",
-    "typecheck": "npm --prefix apps/doctor run typecheck && npm --prefix apps/patient run typecheck",
-    "lint": "npm --prefix apps/doctor run lint && npm --prefix apps/patient run lint",
-    "test": "npm --prefix apps/patient run test:logic",
-    "docker:up": "docker compose up --build",
-    "docker:down": "docker compose down"
+    "dev": "wrangler dev --local --persist-to .wrangler/state",
+    "build": "tsc --build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:security": "vitest run tests/security",
+    "db:migrate:local": "wrangler d1 migrations apply vani-db --local --persist-to .wrangler/state",
+    "verify:contracts": "node scripts/verify-contracts.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.7.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7",
+    "wrangler": "^3.109.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }

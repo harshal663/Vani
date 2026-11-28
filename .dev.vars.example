@@ -1,0 +1,61 @@
+# VANI Local Development Environment Variables (.dev.vars)
+# Copy to .dev.vars for local wrangler dev. NEVER commit real secrets.
+# All metered external speech/translation services are DISABLED by default (INR 0 zero-cost policy).
+
+ENVIRONMENT="development"
+ALLOWED_ORIGINS="http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+
+# Finalized speech provider selection
+STT_PROVIDER="muse"
+TTS_PROVIDER="google"
+
+# Meta Muse STT (muse-voice-transcribe-1.0) — metered API; keep ENABLE_LIVE_STT=false until explicitly authorized
+MUSE_API_KEY=""
+MUSE_STT_MODEL="muse-voice-transcribe-1.0"
+MUSE_STT_ENDPOINT="https://api.meta.ai/v1/asr/transcribe"
+MUSE_STT_LANGUAGE="Marathi"
+MUSE_STT_SAMPLE_RATE="24000"
+
+# Google Cloud Text-to-Speech (Chirp 3 HD) & Translation NMT
+# Auth modes:
+#   - "local_access_token": Keyless local dev via Google Cloud ADC short-lived token (prohibited in production).
+#     Use `node scripts/refresh-google-local-token.mjs` to populate GOOGLE_ACCESS_TOKEN silently.
+#   - "service_account": OAuth 2.0 JWT service account auth (requires private key when org policy allows).
+GOOGLE_AUTH_MODE="local_access_token"
+GOOGLE_CLOUD_PROJECT_ID=""
+GOOGLE_ACCESS_TOKEN=""
+GOOGLE_ACCESS_TOKEN_EXPIRES_AT=""
+GOOGLE_SERVICE_ACCOUNT_EMAIL=""
+GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=""
+GOOGLE_TRANSLATION_API_KEY=""
+
+# Voice configuration (Chirp 3 HD primary)
+TTS_PRIMARY_VOICE="mr-IN-Chirp3-HD-Kore"
+TTS_LANGUAGE="mr-IN"
+TTS_AUDIO_ENCODING="MP3"
+
+# Live provider activation flags — keep false by default (zero-cost policy)
+ENABLE_LIVE_STT="false"
+ENABLE_LIVE_TTS="false"
+ENABLE_LIVE_TRANSLATION="false"
+ENABLE_R2_CACHE="false"
+
+# Conservative monthly quota caps
+# Muse is metered without a guaranteed recurring free allowance; defaults to 0 until explicitly authorized.
+QUOTA_MUSE_MONTHLY_SECONDS="0"
+QUOTA_STT_MONTHLY_SECONDS="2400"
+QUOTA_TTS_MONTHLY_CHARS="500000"
+QUOTA_TRANSLATION_MONTHLY_CHARS="200000"
+
+# Audio & privacy controls
+STT_MAX_DURATION_SECONDS="55"
+STORE_RAW_AUDIO="false"
+
+# Session & retention configuration
+SESSION_TTL_HOURS="72"
+DATA_RETENTION_DAYS="30"
+RATE_LIMIT_MAX_REQUESTS="120"
+RATE_LIMIT_WINDOW_SECONDS="60"
+
+# Server-side token hashing secret (replace with high-entropy secret via `wrangler secret put` in prod)
+TOKEN_PEPPER="vani-local-dev-pepper-change-in-production"

@@ -1,42 +1,7 @@
-# dependencies
 node_modules/
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# testing
-/coverage
-
-# builds
-/.next/
-/out/
-/build/
-/dist/
-apps/*/.next/
-apps/*/out/
-apps/*/build/
-apps/*/dist/
-
-# misc
+dist/
+.wrangler/
+.dev.vars
+*.log
+coverage/
 .DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env files
-.env*
-.venv/
-Vani/
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-apps/*/next-env.d.ts
