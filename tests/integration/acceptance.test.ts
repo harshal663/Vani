@@ -68,7 +68,7 @@ describe('VANI End-to-End Acceptance Suite (All 25 Required Scenarios)', () => {
       patientToken
     );
     expect(tr.data.providerMode).toBe('mock');
-    expect(tr.data.model).toBe('latest_long');
+    expect(tr.data.model).toBe('muse-voice-transcribe-1.0');
     expect(tr.data.billableSeconds).toBe(30); // 18s rounds up to 30s (15s increments)
 
     const draft1 = await c.client.patientInterpret(
