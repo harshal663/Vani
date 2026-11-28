@@ -257,7 +257,7 @@ export function createSessionRoutes() {
 
   app.delete('/share/:shareId', requireAuth(['doctor']), async (c) => {
     const actor = c.get('actor')!;
-    const shareId = c.req.param('shareId');
+    const shareId = c.req.param('shareId') ?? '';
     const repo = new VaniRepository(c.env.DB);
 
     const changes = await repo.revokeShareToken(shareId, actor.clinicId);
