@@ -20,7 +20,7 @@ export const CLINICAL_LANGUAGE_REVIEW_NOTICE =
 export const FIXED_MARATHI_PROMPTS = {
   UI_PATIENT_CONFIRM_INTERPRETATION: {
     id: 'UI_PATIENT_CONFIRM_INTERPRETATION',
-    text: 'मी तुमची नोंद वाचून दाखवली आहे. ही नोंद तुमच्या म्हणण्याप्रमाणे बरोबर आहे का? बरोबर असल्यास मंजूर करा, किंवा सुधारणा करा.',
+    text: 'मी तुमची माहिती योग्य समजली आहे का? बरोबर असल्यास मंजूर करा, किंवा सुधारणा करा.',
     version: TEMPLATE_VERSION,
   },
   UI_CONSENT_REQUIRED: {
