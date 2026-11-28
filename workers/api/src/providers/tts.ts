@@ -2,7 +2,7 @@ import { VaniError } from '@vani/shared';
 import { FIXED_MARATHI_PROMPTS, type FixedPromptId } from '@vani/templates';
 import type { ProviderMode } from '@vani/schema';
 import type { RuntimeConfig } from '../config/env.js';
-import { GoogleServiceAccountAuth } from './google-auth.js';
+import { createGoogleAuthProvider, type GoogleAuthProvider } from './google-auth.js';
 
 export interface TtsRequest {
   text: string;
@@ -148,7 +148,7 @@ export class MockTtsProvider implements TtsProvider {
 }
 
 export interface GoogleChirpTtsConfig {
-  auth: GoogleServiceAccountAuth;
+  auth: GoogleAuthProvider;
   projectId?: string;
   endpoint?: string;
   timeoutMs?: number;
@@ -223,11 +223,25 @@ export class GoogleTtsProvider implements TtsProvider {
       const latencyMs = Math.max(0, Date.now() - startedAt);
 
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 401) {
           throw new VaniError({
             code: 'PROVIDER_AUTHENTICATION_FAILED',
             status: 502,
-            message: `Google Cloud TTS authentication or permission failed (HTTP ${response.status}).`,
+            message:
+              this.cfg.auth.authMode === 'local_access_token'
+                ? 'Local Google OAuth access token was rejected or has expired (HTTP 401). Refresh it locally via: node scripts/refresh-google-local-token.mjs'
+                : 'Google Cloud TTS authentication failed (HTTP 401). Verify service account credentials.',
+            retryable: false,
+          });
+        }
+        if (response.status === 403) {
+          throw new VaniError({
+            code: 'PROVIDER_AUTHENTICATION_FAILED',
+            status: 502,
+            message:
+              this.cfg.auth.authMode === 'local_access_token'
+                ? 'Google Cloud TTS rejected authorization (HTTP 403). Verify ADC login, x-goog-user-project quota project, and Text-to-Speech API enablement.'
+                : 'Google Cloud TTS permission denied (HTTP 403). Verify IAM roles and x-goog-user-project.',
             retryable: false,
           });
         }
@@ -313,11 +327,7 @@ export function createTtsProvider(config: RuntimeConfig, fetchImpl?: typeof fetc
         retryable: false,
       });
     }
-    const auth = new GoogleServiceAccountAuth({
-      clientEmail: config.googleServiceAccountEmail,
-      privateKeyPem: config.googleServiceAccountPrivateKey,
-      fetchImpl,
-    });
+    const auth = createGoogleAuthProvider(config, fetchImpl);
     return new GoogleTtsProvider({
       auth,
       projectId: config.googleCloudProjectId,
