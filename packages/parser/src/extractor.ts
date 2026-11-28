@@ -178,7 +178,7 @@ function extractStrength(segment: string): { strength: string | null; textWithou
   }
 
   // Standard strengths (mg, mcg, g, iu, %)
-  const stdRegex = /\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(mg|mcg|ug|gm|g|iu|%)\b/gi;
+  const stdRegex = /\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:(mg|mcg|ug|gm|g|iu)\b|(%)(?=\s|$|[,;.)]))/gi;
   const stdMatches = [...segment.matchAll(stdRegex)];
   if (stdMatches.length > 1) {
     ambiguities.push(`Multiple strengths found (${stdMatches.map((m) => m[0]).join(', ')})`);
@@ -187,7 +187,7 @@ function extractStrength(segment: string): { strength: string | null; textWithou
   if (stdMatches.length === 1) {
     const m = stdMatches[0]!;
     const numPart = m[1]!.replace(/,/g, '');
-    const unitRaw = m[2]!.toLowerCase();
+    const unitRaw = (m[2] ?? m[3] ?? '').toLowerCase();
     const unitPart = unitRaw === 'gm' ? 'g' : unitRaw === 'ug' ? 'mcg' : unitRaw;
     return {
       strength: `${numPart}${unitPart}`,
