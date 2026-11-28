@@ -20,11 +20,22 @@ export interface VaniEnv {
 
   ENVIRONMENT?: string;
   ALLOWED_ORIGINS?: string;
+
+  STT_PROVIDER?: string;
+  TTS_PROVIDER?: string;
+
+  MUSE_API_KEY?: string;
+  MUSE_STT_MODEL?: string;
+  MUSE_STT_ENDPOINT?: string;
+  MUSE_STT_LANGUAGE?: string;
+  MUSE_STT_SAMPLE_RATE?: string;
+
   ENABLE_LIVE_STT?: string;
   ENABLE_LIVE_TTS?: string;
   ENABLE_LIVE_TRANSLATION?: string;
   ENABLE_R2_CACHE?: string;
 
+  QUOTA_MUSE_MONTHLY_SECONDS?: string;
   QUOTA_STT_MONTHLY_SECONDS?: string;
   QUOTA_TTS_MONTHLY_CHARS?: string;
   QUOTA_TRANSLATION_MONTHLY_CHARS?: string;
@@ -36,10 +47,15 @@ export interface VaniEnv {
 
   TTS_PRIMARY_VOICE?: string;
   TTS_FALLBACK_VOICE?: string;
+  TTS_LANGUAGE?: string;
+  TTS_AUDIO_ENCODING?: string;
   STT_MAX_DURATION_SECONDS?: string;
+  STORE_RAW_AUDIO?: string;
 
   TOKEN_PEPPER?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;
+  GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
+  GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   GOOGLE_STT_API_KEY?: string;
   GOOGLE_TTS_API_KEY?: string;
   GOOGLE_TRANSLATION_API_KEY?: string;
@@ -48,10 +64,18 @@ export interface VaniEnv {
 export interface RuntimeConfig {
   environment: string;
   allowedOrigins: string[];
+  sttProvider: 'muse' | 'mock';
+  ttsProvider: 'google' | 'mock';
+  museApiKey: string;
+  museSttModel: string;
+  museSttEndpoint: string;
+  museSttLanguage: string;
+  museSttSampleRate: number;
   enableLiveStt: boolean;
   enableLiveTts: boolean;
   enableLiveTranslation: boolean;
   enableR2Cache: boolean;
+  quotaMuseMonthlySeconds: number;
   quotaSttMonthlySeconds: number;
   quotaTtsMonthlyChars: number;
   quotaTranslationMonthlyChars: number;
@@ -60,10 +84,14 @@ export interface RuntimeConfig {
   rateLimitMaxRequests: number;
   rateLimitWindowSeconds: number;
   ttsPrimaryVoice: string;
-  ttsFallbackVoice: string;
+  ttsLanguage: string;
+  ttsAudioEncoding: 'MP3';
   sttMaxDurationSeconds: number;
+  storeRawAudio: boolean;
   tokenPepper: string;
-  googleSttApiKey: string;
+  googleCloudProjectId: string;
+  googleServiceAccountEmail: string;
+  googleServiceAccountPrivateKey: string;
   googleTtsApiKey: string;
   googleTranslationApiKey: string;
 }
@@ -78,6 +106,11 @@ function parsePositiveInt(val: string | undefined, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+function parseNonNegativeInt(val: string | undefined, fallback: number): number {
+  const n = Number(val);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
 export function parseRuntimeConfig(env: VaniEnv): RuntimeConfig {
   const rawOrigins =
     env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173';
@@ -86,13 +119,25 @@ export function parseRuntimeConfig(env: VaniEnv): RuntimeConfig {
     .map((o) => o.trim())
     .filter((o) => o.length > 0 && o !== '*');
 
+  const rawSttProvider = (env.STT_PROVIDER ?? 'muse').toLowerCase();
+  const rawTtsProvider = (env.TTS_PROVIDER ?? 'google').toLowerCase();
+
   return {
     environment: env.ENVIRONMENT ?? 'development',
     allowedOrigins,
+    sttProvider: rawSttProvider === 'mock' ? 'mock' : 'muse',
+    ttsProvider: rawTtsProvider === 'mock' ? 'mock' : 'google',
+    museApiKey: env.MUSE_API_KEY ?? '',
+    museSttModel: env.MUSE_STT_MODEL ?? 'muse-voice-transcribe-1.0',
+    museSttEndpoint: env.MUSE_STT_ENDPOINT ?? 'https://api.meta.ai/v1/asr/transcribe',
+    museSttLanguage: env.MUSE_STT_LANGUAGE ?? 'Marathi',
+    museSttSampleRate: parsePositiveInt(env.MUSE_STT_SAMPLE_RATE, 24000),
     enableLiveStt: parseBool(env.ENABLE_LIVE_STT, false),
     enableLiveTts: parseBool(env.ENABLE_LIVE_TTS, false),
     enableLiveTranslation: parseBool(env.ENABLE_LIVE_TRANSLATION, false),
     enableR2Cache: parseBool(env.ENABLE_R2_CACHE, false),
+    // Muse defaults to 0 billable seconds until explicitly authorized
+    quotaMuseMonthlySeconds: parseNonNegativeInt(env.QUOTA_MUSE_MONTHLY_SECONDS, 0),
     quotaSttMonthlySeconds: parsePositiveInt(env.QUOTA_STT_MONTHLY_SECONDS, 2400),
     quotaTtsMonthlyChars: parsePositiveInt(env.QUOTA_TTS_MONTHLY_CHARS, 500000),
     quotaTranslationMonthlyChars: parsePositiveInt(env.QUOTA_TRANSLATION_MONTHLY_CHARS, 200000),
@@ -101,10 +146,15 @@ export function parseRuntimeConfig(env: VaniEnv): RuntimeConfig {
     rateLimitMaxRequests: parsePositiveInt(env.RATE_LIMIT_MAX_REQUESTS, 120),
     rateLimitWindowSeconds: parsePositiveInt(env.RATE_LIMIT_WINDOW_SECONDS, 60),
     ttsPrimaryVoice: env.TTS_PRIMARY_VOICE ?? 'mr-IN-Chirp3-HD-Kore',
-    ttsFallbackVoice: env.TTS_FALLBACK_VOICE ?? 'mr-IN-Wavenet-A',
+    ttsLanguage: env.TTS_LANGUAGE ?? 'mr-IN',
+    ttsAudioEncoding: 'MP3',
     sttMaxDurationSeconds: parsePositiveInt(env.STT_MAX_DURATION_SECONDS, 55),
+    // Raw patient audio is NEVER stored
+    storeRawAudio: false,
     tokenPepper: env.TOKEN_PEPPER ?? 'vani-local-dev-pepper-do-not-use-in-prod',
-    googleSttApiKey: env.GOOGLE_STT_API_KEY ?? '',
+    googleCloudProjectId: env.GOOGLE_CLOUD_PROJECT_ID ?? '',
+    googleServiceAccountEmail: env.GOOGLE_SERVICE_ACCOUNT_EMAIL ?? '',
+    googleServiceAccountPrivateKey: (env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
     googleTtsApiKey: env.GOOGLE_TTS_API_KEY ?? '',
     googleTranslationApiKey: env.GOOGLE_TRANSLATION_API_KEY ?? '',
   };
