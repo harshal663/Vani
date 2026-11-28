@@ -41,6 +41,7 @@ export interface AudioSynthesisResult {
  */
 export class AudioService {
   private readonly staticProvider = new StaticPromptAudioProvider();
+  private static readonly inFlight = new Map<string, Promise<AudioSynthesisResult>>();
 
   constructor(
     private readonly repo: VaniRepository,
@@ -50,18 +51,37 @@ export class AudioService {
   ) {}
 
   async getOrSynthesize(params: SynthesizeOrFetchAudioParams): Promise<AudioSynthesisResult> {
-    const voiceName = params.preferFallbackVoice
-      ? this.config.ttsFallbackVoice
-      : this.config.ttsPrimaryVoice;
+    const voiceName = this.config.ttsPrimaryVoice;
 
+    // Cache identity includes source text hash, TTS voice, template version, draft/rx version, and scope
     const contentHash = buildAudioContentHash({
-      scope: params.scope,
+      scope: `${params.scope}:v${params.referenceVersion}`,
       text: params.text,
       voiceName,
       templateVersion: params.templateVersion,
     });
 
     const cacheSessionId = params.scope === 'static_prompt' ? null : params.sessionId;
+    const dedupeKey = `${cacheSessionId ?? 'static'}:${params.scope}:${contentHash}:${voiceName}`;
+
+    const existingPromise = AudioService.inFlight.get(dedupeKey);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const work = this.executeGetOrSynthesize(params, voiceName, contentHash, cacheSessionId).finally(() => {
+      AudioService.inFlight.delete(dedupeKey);
+    });
+    AudioService.inFlight.set(dedupeKey, work);
+    return work;
+  }
+
+  private async executeGetOrSynthesize(
+    params: SynthesizeOrFetchAudioParams,
+    voiceName: string,
+    contentHash: string,
+    cacheSessionId: string | null
+  ): Promise<AudioSynthesisResult> {
 
     // 1. Check existing valid cache entry first (reuse cached audio when draft/version unchanged)
     const cached = await this.repo.findValidAudioCache({
@@ -158,13 +178,13 @@ export class AudioService {
       };
     }
 
-    // 4. Call TTS provider (mock by default under zero-cost policy; live Chirp 3 HD when enabled)
+    // 4. Call TTS provider (mock by default under zero-cost policy; live Google Chirp 3 HD when enabled)
     const provider = createTtsProvider(this.config);
     try {
       const ttsRes = await provider.synthesize({
         text: params.text,
         voiceName,
-        fallbackVoiceName: this.config.ttsFallbackVoice,
+        languageCode: this.config.ttsLanguage,
       });
 
       if (!ttsRes.audioAvailable || !ttsRes.audioBase64) {
