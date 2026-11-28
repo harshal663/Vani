@@ -115,9 +115,8 @@ function buildTouchOptionsForCategory(
   switch (category) {
     case 'MEDICINE_IDENTIFICATION': {
       const targetMr = getMarathiMedicineName(item);
-      const opts: TeachbackTouchOption[] = [
+      const rawOpts: Array<{ labelMarathi: string; labelEnglish: string; value: string }> = [
         {
-          optionId: 'opt_med_1',
           labelMarathi: `${targetMr} (${item.displayName})`,
           labelEnglish: item.displayName ?? targetMr,
           value: item.displayName ?? targetMr,
@@ -135,23 +134,26 @@ function buildTouchOptionsForCategory(
         { mr: 'पॅन्टोप्राझोल', en: 'Pantoprazole' },
       ];
       for (const d of [...distractors, ...fallbacks]) {
-        if (opts.length >= 3) break;
-        if (!opts.some((o) => o.labelEnglish.toLowerCase() === d.en.toLowerCase())) {
-          opts.push({
-            optionId: `opt_med_${opts.length + 1}`,
+        if (rawOpts.length >= 3) break;
+        if (!rawOpts.some((o) => o.labelEnglish.toLowerCase() === d.en.toLowerCase())) {
+          rawOpts.push({
             labelMarathi: `${d.mr} (${d.en})`,
             labelEnglish: d.en,
             value: d.en,
           });
         }
       }
-      return opts;
+      return rawOpts
+        .sort((a, b) => a.value.localeCompare(b.value))
+        .map((o, idx) => ({ optionId: `opt_med_${idx + 1}`, ...o }));
     }
 
     case 'PRESCRIBED_QUANTITY': {
       const qty = item.prescribedQuantity!;
       const unit = item.quantityUnit!;
-      const candidates = Array.from(new Set([qty, qty === 1 ? 2 : 1, qty === 5 ? 10 : qty + 1])).slice(0, 3);
+      const candidates = Array.from(new Set([qty, qty === 1 ? 2 : 1, qty === 5 ? 10 : qty + 1]))
+        .slice(0, 3)
+        .sort((a, b) => a - b);
       return candidates.map((val, idx) => ({
         optionId: `opt_qty_${idx + 1}`,
         labelMarathi: formatMarathiQuantity(val, unit),
@@ -168,27 +170,27 @@ function buildTouchOptionsForCategory(
         { slots: ['morning', 'night'], en: 'Morning and Night' },
         { slots: ['morning', 'afternoon', 'night'], en: 'Morning, Afternoon and Night' },
       ];
-      const options: TeachbackTouchOption[] = [
+      const rawOptions: Array<{ labelMarathi: string; labelEnglish: string; value: string }> = [
         {
-          optionId: 'opt_time_expected',
           labelMarathi: formatMarathiTiming(item.timing),
           labelEnglish: item.timing.join(' & '),
           value: expectedKey,
         },
       ];
       for (const p of presets) {
-        if (options.length >= 4) break;
+        if (rawOptions.length >= 4) break;
         const key = p.slots.join('+');
-        if (!options.some((o) => o.value === key)) {
-          options.push({
-            optionId: `opt_time_${key}`,
+        if (!rawOptions.some((o) => o.value === key)) {
+          rawOptions.push({
             labelMarathi: formatMarathiTiming(p.slots),
             labelEnglish: p.en,
             value: key,
           });
         }
       }
-      return options;
+      return rawOptions
+        .sort((a, b) => a.value.localeCompare(b.value))
+        .map((o, idx) => ({ optionId: `opt_time_${idx + 1}`, ...o }));
     }
 
     case 'FREQUENCY': {
@@ -219,7 +221,9 @@ function buildTouchOptionsForCategory(
 
     case 'DURATION': {
       const dur = item.duration!;
-      const values = Array.from(new Set([dur.value, dur.value === 5 ? 3 : 5, dur.value + 2])).slice(0, 3);
+      const values = Array.from(new Set([dur.value, dur.value === 5 ? 3 : 5, dur.value + 2]))
+        .slice(0, 3)
+        .sort((a, b) => a - b);
       return values.map((v, idx) => ({
         optionId: `opt_dur_${idx + 1}`,
         labelMarathi: formatMarathiDuration(v, dur.unit),
