@@ -1,3 +1,5 @@
+'use client';
+
 import { CheckCircle2, Clock, Stethoscope } from "lucide-react";
 import type { IntakeData } from "../types/vani.ts";
 
@@ -42,16 +44,17 @@ export function WaitingScreen({
           >
             <strong style={{ fontSize: "20px" }}>नोंदवलेला त्रास</strong>
             <span
+              className="font-data"
               style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: "14px",
+                fontSize: "13px",
+                fontWeight: 500,
                 padding: "4px 10px",
-                borderRadius: "var(--r-pill)",
+                borderRadius: "var(--r-sm)",
                 backgroundColor: "var(--canvas)",
-                border: "1px solid var(--border)",
+                border: "1px solid var(--border-soft)",
               }}
             >
-              {sessionToken}
+              #{sessionToken}
             </span>
           </div>
 
@@ -78,7 +81,7 @@ export function WaitingScreen({
         </section>
 
         <section
-          className="outline-card"
+          className="white-card"
           style={{
             display: "flex",
             alignItems: "center",

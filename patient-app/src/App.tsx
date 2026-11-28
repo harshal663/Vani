@@ -1,3 +1,5 @@
+'use client';
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   IntakeData,
@@ -45,7 +47,7 @@ function shouldAutoOpenDemo(): boolean {
 }
 
 export function App() {
-  const [sessionToken] = useState<string>(() => resolveSessionToken());
+  const [sessionToken, setSessionToken] = useState<string>("vn_demo_8421");
   const [sessionState, setSessionState] = useState<SessionState>("consent");
   const [intake, setIntake] = useState<IntakeData>(INITIAL_INTAKE);
   const [rx, setRx] = useState<RxVersion>(MOCK_RX_V1);
@@ -65,11 +67,18 @@ export function App() {
     null
   );
   const [speechError, setSpeechError] = useState<string | null>(null);
-  const [demoOpen, setDemoOpen] = useState<boolean>(() => shouldAutoOpenDemo());
+  const [demoOpen, setDemoOpen] = useState<boolean>(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    setSessionToken(resolveSessionToken());
+    setDemoOpen(shouldAutoOpenDemo());
+  }, []);
 
   const timerRef = useRef<number | null>(null);
   const speechAvailable =
-    !simulateOutage && speechService.isSpeechRecognitionSupported();
+    mounted && !simulateOutage && speechService.isSpeechRecognitionSupported();
 
   const clearElapsedTimer = useCallback(() => {
     if (timerRef.current !== null) {

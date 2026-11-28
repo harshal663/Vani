@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -356,7 +358,7 @@ export function TeachBackScreen({
         </div>
 
         {/* Target Medicine Header Card (answers hidden initially) */}
-        <section className="paper-card" aria-label="तपासणीचे औषध">
+        <section className="white-card" aria-label="तपासणीचे औषध">
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <div
               style={{

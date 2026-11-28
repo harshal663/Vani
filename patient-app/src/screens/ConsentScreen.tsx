@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect } from "react";
 import { Check, ShieldCheck, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "../types/vani.ts";
@@ -86,7 +88,7 @@ export function ConsentScreen({
           </p>
         </section>
 
-        <section className="outline-card" aria-label="गोपनीयता माहिती">
+        <section className="white-card" aria-label="गोपनीयता माहिती">
           <div
             style={{
               display: "flex",
