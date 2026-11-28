@@ -1,3 +1,5 @@
+'use client';
+
 import type { ReactNode } from "react";
 import { Check, Mic, Square, Volume2, X } from "lucide-react";
 import type { VoiceState } from "../types/vani.ts";
@@ -63,17 +65,31 @@ export function VoiceDock({
         )}
 
         {isListening && (
-          <div className="listening-meta" aria-live="polite">
+          <div className="fathom-console-pill" aria-live="polite">
             <div className="level-meter" aria-hidden="true">
               {barHeights.map((h, i) => (
                 <span
                   key={i}
                   className="level-bar"
-                  style={{ height: `${h}px` }}
+                  style={{
+                    height: `${h}px`,
+                    backgroundColor: "var(--glow)",
+                  }}
                 />
               ))}
             </div>
-            <span className="timer-mono">{formatTimer(elapsedSec)} / 1:00</span>
+            <span
+              className="font-data"
+              style={{ fontSize: "12px", fontWeight: 600, color: "var(--glow)" }}
+            >
+              LIVE
+            </span>
+            <span
+              className="timer-mono"
+              style={{ color: "var(--on-fathom)" }}
+            >
+              {formatTimer(elapsedSec)} / 1:00
+            </span>
           </div>
         )}
 

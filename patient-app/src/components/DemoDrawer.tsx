@@ -1,3 +1,5 @@
+'use client';
+
 import { X } from "lucide-react";
 import type { SessionState, SpeechEngineMode } from "../types/vani.ts";
 import { DEMO_TRANSCRIPT_PRESETS } from "../lib/mockData.ts";

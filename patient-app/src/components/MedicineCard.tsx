@@ -1,3 +1,5 @@
+'use client';
+
 import { Calendar, Volume2 } from "lucide-react";
 import type { FoodRelation, MedForm, RxItem } from "../types/vani.ts";
 import {
@@ -120,7 +122,7 @@ export function MedicineCard({
 
   return (
     <article
-      className={`paper-card${isSpeaking ? " paper-card-active" : ""}`}
+      className={`white-card${isSpeaking ? " white-card-active" : ""}`}
       style={{ display: "flex", flexDirection: "column", gap: "16px" }}
     >
       {/* Header */}

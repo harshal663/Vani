@@ -33,12 +33,14 @@ export function TopBar({ state }: TopBarProps) {
 
   return (
     <header className="top-bar">
-      <div className="brand-mark" aria-label="वाणी Vani">
-        <span className="brand-mr">वाणी</span>
-        <span className="brand-sep" aria-hidden="true">
-          ·
+      <div className="brand-mark" aria-label="Vani Patient वाणी">
+        <span className="brand-en">
+          Vani <span className="brand-en-italic">Patient</span>
         </span>
-        <span className="brand-en">Vani</span>
+        <span className="brand-divider" aria-hidden="true" />
+        <span className="brand-mr" style={{ fontSize: "17px" }}>
+          वाणी
+        </span>
       </div>
 
       <nav className="stepper" aria-label="टप्पे">
@@ -60,7 +62,17 @@ export function TopBar({ state }: TopBarProps) {
             );
           })}
         </div>
-        <span className="stepper-label">{STEPS[activeIdx].label}</span>
+        <span
+          className="stepper-label"
+          style={{
+            padding: "3px 10px",
+            borderRadius: "var(--r-pill)",
+            backgroundColor: "var(--white)",
+            border: "1px solid var(--border-soft)",
+          }}
+        >
+          {STEPS[activeIdx].label}
+        </span>
       </nav>
     </header>
   );

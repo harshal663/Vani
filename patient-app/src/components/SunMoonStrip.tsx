@@ -1,3 +1,5 @@
+'use client';
+
 import { Check } from "lucide-react";
 import type { DoseSlot } from "../types/vani.ts";
 import { SLOT_LABELS } from "../lib/marathiTemplates.ts";

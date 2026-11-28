@@ -1,3 +1,5 @@
+'use client';
+
 import { Check, RotateCcw, Volume2 } from "lucide-react";
 
 interface TranscriptConfirmCardProps {
