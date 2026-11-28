@@ -18,8 +18,10 @@ export function createHealthAndAuthRoutes() {
       environment: config.environment,
       zeroCostMode: !config.enableLiveStt && !config.enableLiveTts && !config.enableLiveTranslation,
       providers: {
-        stt: config.enableLiveStt ? 'live' : 'mock',
-        tts: config.enableLiveTts ? 'live' : 'mock',
+        stt: config.enableLiveStt ? config.sttProvider : 'mock',
+        sttModel: config.museSttModel,
+        tts: config.enableLiveTts ? config.ttsProvider : 'mock',
+        ttsVoice: config.ttsPrimaryVoice,
         translation: config.enableLiveTranslation ? 'live' : 'mock',
         r2Cache: config.enableR2Cache ? 'enabled' : 'disabled',
       },
