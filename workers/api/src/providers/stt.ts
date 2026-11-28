@@ -1,8 +1,10 @@
 import { VaniError } from '@vani/shared';
 import type { AudioEncoding, ProviderMode } from '@vani/schema';
 import type { RuntimeConfig } from '../config/env.js';
+import { decodeBase64Audio, validatePcmWavAudio } from '../utils/wav.js';
+import { MuseSpeechToTextProvider } from './muse-stt.js';
 
-export type SttModelName = 'latest_long' | 'latest_short';
+export type SttModelName = 'muse-voice-transcribe-1.0' | 'latest_long' | 'latest_short';
 
 export interface SttRequest {
   audioBase64?: string;
@@ -10,7 +12,8 @@ export interface SttRequest {
   sampleRateHertz: number;
   durationSeconds: number;
   languageCode: 'mr-IN';
-  model: SttModelName;
+  model?: SttModelName;
+  purpose?: 'patient_intake' | 'patient_improve' | 'teachback_answer';
   mockTranscript?: string;
   mockConfidence?: number;
   browserFallbackTranscript?: string;
@@ -19,9 +22,13 @@ export interface SttRequest {
 
 export interface SttResult {
   transcript: string;
-  confidence: number;
+  provider: string;
+  model: string;
   languageCode: 'mr-IN';
-  model: SttModelName;
+  confidence: number | null;
+  confidenceAvailable: boolean;
+  audioDurationSeconds: number | null;
+  latencyMs: number;
   providerMode: ProviderMode;
   fallbackUsed: boolean;
   billableSeconds: number;
@@ -30,38 +37,59 @@ export interface SttResult {
 
 export interface SttProvider {
   readonly mode: ProviderMode;
+  readonly providerId: string;
   transcribe(req: SttRequest): Promise<SttResult>;
 }
 
 /**
- * Google STT V1 bills in 15-second rounded-up increments.
+ * Conservative STT billable duration calculation.
+ * - For Muse STT (metered per audio second): rounds up to whole seconds.
+ * - For mock compatibility: keeps predictable conservative second accounting.
  */
-export function computeSttBillableSeconds(durationSeconds: number): number {
+export function computeSttBillableSeconds(durationSeconds: number, provider: 'muse' | 'mock' = 'muse'): number {
   const clamped = Math.max(1, Math.ceil(durationSeconds));
+  if (provider === 'muse') {
+    return clamped;
+  }
   return Math.ceil(clamped / 15) * 15;
 }
 
 export class MockSttProvider implements SttProvider {
   public readonly mode: ProviderMode = 'mock';
+  public readonly providerId = 'mock';
+
+  constructor(private readonly maxDurationSeconds = 55) {}
 
   async transcribe(req: SttRequest): Promise<SttResult> {
+    const startedAt = Date.now();
     if (req.simulateProviderFailure) {
       throw new VaniError({
-        code: 'SPEECH_SERVICE_UNAVAILABLE',
+        code: 'STT_PROVIDER_UNAVAILABLE',
         status: 503,
         message: 'Simulated speech-to-text service failure. Use browser speech or text input fallback.',
         retryable: true,
       });
     }
 
-    const billableSeconds = computeSttBillableSeconds(req.durationSeconds);
+    let validatedDuration: number = req.durationSeconds;
+
+    // Even in mock mode, validate real binary WAV headers whenever audioBase64 is submitted with WAV encoding
+    if (req.audioBase64 && req.encoding === 'WAV') {
+      const bytes = decodeBase64Audio(req.audioBase64);
+      const wav = validatePcmWavAudio(bytes, this.maxDurationSeconds);
+      validatedDuration = wav.durationSeconds;
+    }
 
     if (req.browserFallbackTranscript && req.browserFallbackTranscript.trim().length > 0) {
       return {
         transcript: req.browserFallbackTranscript.trim(),
-        confidence: 0.9,
+        provider: 'browser_fallback',
+        model: 'browser-speech-fallback',
         languageCode: 'mr-IN',
-        model: req.model,
+        confidence: null,
+        confidenceAvailable: false,
+        audioDurationSeconds: validatedDuration,
+        latencyMs: Math.max(0, Date.now() - startedAt),
         providerMode: 'fallback',
         fallbackUsed: true,
         billableSeconds: 0,
@@ -69,129 +97,52 @@ export class MockSttProvider implements SttProvider {
       };
     }
 
-    const defaultMock =
-      req.model === 'latest_long'
-        ? 'मला दोन दिवसांपासून ताप आणि डोकेदुखी आहे, पण उलटी नाही.'
-        : 'जेवणानंतर';
+    const isTeachback = req.purpose === 'teachback_answer' || req.model === 'latest_short';
+    const defaultMock = isTeachback
+      ? 'जेवणानंतर'
+      : 'मला दोन दिवसांपासून ताप आणि डोकेदुखी आहे, पण उलटी नाही.';
 
     const transcript = (req.mockTranscript ?? defaultMock).trim();
+    const confidenceProvided = typeof req.mockConfidence === 'number';
+    const billableSeconds = computeSttBillableSeconds(validatedDuration, 'mock');
 
     return {
       transcript,
-      confidence: req.mockConfidence ?? 0.94,
+      provider: 'mock',
+      model: req.model ?? 'muse-voice-transcribe-1.0',
       languageCode: 'mr-IN',
-      model: req.model,
+      confidence: confidenceProvided ? req.mockConfidence! : null,
+      confidenceAvailable: confidenceProvided,
+      audioDurationSeconds: validatedDuration,
+      latencyMs: Math.max(0, Date.now() - startedAt),
       providerMode: 'mock',
       fallbackUsed: false,
       billableSeconds,
-      warnings: ['SIMULATED_MOCK_STT: Live Google STT V1 is disabled under zero-cost policy.'],
+      warnings: ['SIMULATED_MOCK_STT: Live Meta Muse STT is disabled under zero-cost policy.'],
     };
   }
 }
 
-export class GoogleSttV1Provider implements SttProvider {
-  public readonly mode: ProviderMode = 'live';
-
-  constructor(
-    private readonly apiKey: string,
-    private readonly timeoutMs = 15000
-  ) {}
-
-  async transcribe(req: SttRequest): Promise<SttResult> {
-    if (!this.apiKey) {
+export function createSttProvider(config: RuntimeConfig, fetchImpl?: typeof fetch): SttProvider {
+  if (config.enableLiveStt) {
+    if (config.sttProvider !== 'muse') {
       throw new VaniError({
-        code: 'SPEECH_SERVICE_UNAVAILABLE',
+        code: 'STT_PROVIDER_DISABLED',
         status: 503,
-        message: 'Google STT V1 API key is not configured.',
+        message: 'Configured STT provider is disabled.',
         retryable: false,
       });
     }
-    if (!req.audioBase64) {
-      throw new VaniError({
-        code: 'INVALID_INPUT',
-        status: 400,
-        message: 'audioBase64 is required for live Google STT V1 transcription.',
-        retryable: false,
-      });
-    }
-
-    const billableSeconds = computeSttBillableSeconds(req.durationSeconds);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    try {
-      const response = await fetch(
-        `https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(this.apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            config: {
-              encoding: req.encoding,
-              sampleRateHertz: req.sampleRateHertz,
-              languageCode: req.languageCode,
-              model: req.model,
-              enableAutomaticPunctuation: true,
-            },
-            audio: {
-              // Processed in-memory only; never persisted to D1, R2, or logs.
-              content: req.audioBase64,
-            },
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        throw new VaniError({
-          code: 'SPEECH_SERVICE_UNAVAILABLE',
-          status: 503,
-          message: `Google STT V1 request failed with HTTP ${response.status}.`,
-          retryable: response.status >= 500 || response.status === 429,
-        });
-      }
-
-      const data = (await response.json()) as {
-        results?: Array<{ alternatives?: Array<{ transcript?: string; confidence?: number }> }>;
-      };
-
-      const alternatives = (data.results ?? [])
-        .map((r) => r.alternatives?.[0])
-        .filter((a): a is { transcript?: string; confidence?: number } => Boolean(a?.transcript));
-
-      const transcript = alternatives.map((a) => a.transcript ?? '').join(' ').trim();
-      const confidence =
-        alternatives.length > 0
-          ? alternatives.reduce((acc, a) => acc + (a.confidence ?? 0.5), 0) / alternatives.length
-          : 0;
-
-      return {
-        transcript,
-        confidence,
-        languageCode: 'mr-IN',
-        model: req.model,
-        providerMode: 'live',
-        fallbackUsed: false,
-        billableSeconds,
-        warnings: [],
-      };
-    } catch (err) {
-      if (err instanceof VaniError) throw err;
-      throw new VaniError({
-        code: 'SPEECH_SERVICE_UNAVAILABLE',
-        status: 503,
-        message: 'Google STT V1 request timed out or encountered a network error.',
-        retryable: true,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    return new MuseSpeechToTextProvider({
+      apiKey: config.museApiKey,
+      endpoint: config.museSttEndpoint,
+      model: config.museSttModel,
+      languageBias: [config.museSttLanguage || 'Marathi'],
+      maxDurationSeconds: config.sttMaxDurationSeconds,
+      fetchImpl,
+    });
   }
+  return new MockSttProvider(config.sttMaxDurationSeconds);
 }
 
-export function createSttProvider(config: RuntimeConfig): SttProvider {
-  if (config.enableLiveStt && config.googleSttApiKey) {
-    return new GoogleSttV1Provider(config.googleSttApiKey);
-  }
-  return new MockSttProvider();
-}
+export { MuseSpeechToTextProvider } from './muse-stt.js';
