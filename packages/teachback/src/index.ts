@@ -321,6 +321,7 @@ export interface AnswerEvaluationInput {
   rawAnswerText: string;
   touchValue?: string;
   recognitionConfidence?: number;
+  confidenceAvailable?: boolean;
 }
 
 export interface AnswerEvaluationResult {
@@ -617,6 +618,28 @@ export function evaluateTeachbackAnswer(input: AnswerEvaluationInput): AnswerEva
       }
       break;
     }
+  }
+
+  // When provider supplies no confidence score (e.g. Meta Muse), never assume high confidence
+  // if no domain entity could be extracted at all — distinguish recognition failure from misunderstanding.
+  const noEntityExtracted =
+    normalizedSummary === 'unrecognized_food_relation' ||
+    normalizedSummary === 'no_timing_extracted' ||
+    normalizedSummary === 'no_qty_extracted' ||
+    normalizedSummary === 'no_freq_extracted' ||
+    normalizedSummary === 'no_duration_extracted';
+
+  if (inputMode === 'voice' && input.confidenceAvailable === false && noEntityExtracted) {
+    return {
+      outcome: 'UNCERTAIN_RECOGNITION',
+      newQuestionStatus: 'UNVERIFIED',
+      newAttemptCount: currentAttemptCount,
+      normalizedSummary: `uncertain_no_confidence:${normalizedSummary}`,
+      feedbackTextMarathi: FIXED_MARATHI_PROMPTS.UI_TEACHBACK_UNCERTAIN_RECOGNITION.text,
+      approvedInstructionReplayMarathi: null,
+      contactClinicianOffer: false,
+      reason: 'Speech provider does not supply confidence and no recognized answer entity was extracted; request clarification or touch selection',
+    };
   }
 
   return buildEvaluationOutcome({
