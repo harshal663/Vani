@@ -1,0 +1,48 @@
+services:
+  doctor:
+    container_name: vani-doctor
+    build:
+      context: ./apps/doctor
+      dockerfile: Dockerfile
+      target: dev
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - WATCHPACK_POLLING=true
+      - NEXT_PUBLIC_PATIENT_APP_URL=http://localhost:5173
+    volumes:
+      - ./apps/doctor:/app
+      - /app/node_modules
+      - /app/.next
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ > /dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  patient:
+    container_name: vani-patient
+    build:
+      context: ./apps/patient
+      dockerfile: Dockerfile
+      target: dev
+    ports:
+      - "5173:5173"
+    environment:
+      - NODE_ENV=development
+      - WATCHPACK_POLLING=true
+      - NEXT_PUBLIC_DOCTOR_API_URL=http://localhost:3000
+    volumes:
+      - ./apps/patient:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - doctor
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/ > /dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s

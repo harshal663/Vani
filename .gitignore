@@ -11,12 +11,15 @@ node_modules/
 # testing
 /coverage
 
-# next.js
+# builds
 /.next/
 /out/
-
-# production
-/build
+/build/
+/dist/
+apps/*/.next/
+apps/*/out/
+apps/*/build/
+apps/*/dist/
 
 # misc
 .DS_Store
@@ -36,3 +39,4 @@ Vani/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+apps/*/next-env.d.ts

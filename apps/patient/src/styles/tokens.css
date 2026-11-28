@@ -1,0 +1,70 @@
+:root {
+  /* Brand & Base Palette */
+  --canvas: #ffffeb;
+  --canvas-deep: #e4e4d0;
+  --ink: #1a1a1a;
+  --ink-darkest: #111111;
+  --brand: #f0d7ff;
+  --brand-hover: #e8c6ff;
+  --on-brand: #1a1a1a;
+  --fathom: #034f46;
+  --on-fathom: #ffffeb;
+  --glow: #ffa946;
+  --pulse: #7f1c34;
+  --white: #ffffff;
+
+  /* Neutral Text & Borders */
+  --text-muted: #666666;
+  --text-soft: #888888;
+  --border: #1a1a1a4d;
+  --border-soft: #1a1a1a1a;
+  --border-strong: #1a1a1a80;
+  --scrim: rgba(17, 17, 10, 0.50);
+
+  /* Semantic Safety States (Never use lavender/glow for safety) */
+  --success: #114e0b;
+  --success-bg: #cef5ca;
+  --warning: #5e5515;
+  --warning-bg: #fcf8d8;
+  --danger: #7f1c34;
+  --danger-bg: #f8e4e4;
+  --focus: #2d62ff;
+
+  /* Typography */
+  --font-display-en: var(--font-eb-garamond), "EB Garamond", Georgia, serif;
+  --font-marathi: var(--font-devanagari), "Noto Sans Devanagari", "Mukta", system-ui, sans-serif;
+  --font-body: var(--font-figtree), var(--font-devanagari), "Figtree", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radius Staircase (No compound radii) */
+  --r-micro: 2px;
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 9999px;
+
+  /* Spacing (4px base) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  /* Elevation (Warm ink tint; 90% of surfaces stay Level 0) */
+  --shadow-1: 0 1px 2px 0 rgba(26, 26, 15, 0.05);
+  --shadow-2: 0 4px 12px 2px rgba(26, 26, 15, 0.05);
+  --shadow-3: 0 12px 24px 8px rgba(26, 26, 15, 0.10), 0 4px 8px 2px rgba(26, 26, 15, 0.05);
+  --focus-ring: 0 0 0 2px #2d62ff;
+
+  /* Motion */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --ease-soft: cubic-bezier(0, 0, 0.2, 1);
+  --t-fast: 150ms;
+  --t-std: 240ms;
+  --t-slow: 320ms;
+}

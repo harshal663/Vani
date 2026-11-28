@@ -1,25 +1,19 @@
 {
-  "name": "@vani/patient",
+  "name": "vani-monorepo",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "test:logic": "node --experimental-strip-types src/lib/__tests__/marathiTemplates.test.ts"
-  },
-  "dependencies": {
-    "lucide-react": "^0.469.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@types/react": "^18.3.18",
-    "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
-    "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "install:all": "npm --prefix apps/doctor install && npm --prefix apps/patient install",
+    "dev": "node scripts/dev.mjs",
+    "dev:doctor": "npm --prefix apps/doctor run dev",
+    "dev:patient": "npm --prefix apps/patient run dev",
+    "build": "npm --prefix apps/doctor run build && npm --prefix apps/patient run build",
+    "build:doctor": "npm --prefix apps/doctor run build",
+    "build:patient": "npm --prefix apps/patient run build",
+    "typecheck": "npm --prefix apps/doctor run typecheck && npm --prefix apps/patient run typecheck",
+    "lint": "npm --prefix apps/doctor run lint && npm --prefix apps/patient run lint",
+    "test": "npm --prefix apps/patient run test:logic",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
   }
 }

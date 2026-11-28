@@ -1,0 +1,25 @@
+{
+  "name": "Vani — Patient Care",
+  "short_name": "Vani",
+  "description": "Voice-first outpatient care, spoken prescriptions, and teach-back assistant in Marathi, Hindi, and English",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffeb",
+  "theme_color": "#034f46",
+  "lang": "mr-IN",
+  "icons": [
+    {
+      "src": "/icons/vani-icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/vani-icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
