@@ -53,6 +53,9 @@ export interface VaniEnv {
   STORE_RAW_AUDIO?: string;
 
   TOKEN_PEPPER?: string;
+  GOOGLE_AUTH_MODE?: string;
+  GOOGLE_ACCESS_TOKEN?: string;
+  GOOGLE_ACCESS_TOKEN_EXPIRES_AT?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;
   GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
   GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
@@ -60,6 +63,8 @@ export interface VaniEnv {
   GOOGLE_TTS_API_KEY?: string;
   GOOGLE_TRANSLATION_API_KEY?: string;
 }
+
+export type GoogleAuthMode = 'service_account' | 'local_access_token';
 
 export interface RuntimeConfig {
   environment: string;
@@ -89,6 +94,9 @@ export interface RuntimeConfig {
   sttMaxDurationSeconds: number;
   storeRawAudio: boolean;
   tokenPepper: string;
+  googleAuthMode: GoogleAuthMode;
+  googleAccessToken: string;
+  googleAccessTokenExpiresAt: string;
   googleCloudProjectId: string;
   googleServiceAccountEmail: string;
   googleServiceAccountPrivateKey: string;
@@ -121,6 +129,9 @@ export function parseRuntimeConfig(env: VaniEnv): RuntimeConfig {
 
   const rawSttProvider = (env.STT_PROVIDER ?? 'muse').toLowerCase();
   const rawTtsProvider = (env.TTS_PROVIDER ?? 'google').toLowerCase();
+  const rawGoogleAuthMode = (env.GOOGLE_AUTH_MODE ?? 'service_account').toLowerCase().trim();
+  const googleAuthMode: GoogleAuthMode =
+    rawGoogleAuthMode === 'local_access_token' ? 'local_access_token' : 'service_account';
 
   return {
     environment: env.ENVIRONMENT ?? 'development',
@@ -152,6 +163,9 @@ export function parseRuntimeConfig(env: VaniEnv): RuntimeConfig {
     // Raw patient audio is NEVER stored
     storeRawAudio: false,
     tokenPepper: env.TOKEN_PEPPER ?? 'vani-local-dev-pepper-do-not-use-in-prod',
+    googleAuthMode,
+    googleAccessToken: (env.GOOGLE_ACCESS_TOKEN ?? '').trim(),
+    googleAccessTokenExpiresAt: (env.GOOGLE_ACCESS_TOKEN_EXPIRES_AT ?? '').trim(),
     googleCloudProjectId: env.GOOGLE_CLOUD_PROJECT_ID ?? '',
     googleServiceAccountEmail: env.GOOGLE_SERVICE_ACCOUNT_EMAIL ?? '',
     googleServiceAccountPrivateKey: (env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
