@@ -32,10 +32,10 @@ export function createVaniApp(options: CreateAppOptions = {}) {
     await next();
   });
   app.use('*', corsMiddleware);
-  app.use('*', createBodyLimitMiddleware(options.maxBodyBytes));
   if (!options.disableRateLimit) {
     app.use('*', createRateLimitMiddleware());
   }
+  app.use('*', createBodyLimitMiddleware(options.maxBodyBytes));
 
   const v1 = new Hono<{ Bindings: VaniEnv; Variables: AppVariables }>();
   v1.route('/', createHealthAndAuthRoutes());
