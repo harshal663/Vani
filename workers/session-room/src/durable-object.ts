@@ -165,7 +165,7 @@ export class SessionRoom {
 
 export interface SessionRoomNamespaceLike {
   idFromName(name: string): unknown;
-  get(id: unknown): { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+  get(id: unknown): { fetch(input: Request | string | URL, init?: RequestInit): Promise<Response> };
 }
 
 /**
@@ -178,7 +178,7 @@ export class InMemorySessionRoomNamespace implements SessionRoomNamespaceLike {
     return name;
   }
 
-  get(id: unknown): { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> } {
+  get(id: unknown): { fetch(input: Request | string | URL, init?: RequestInit): Promise<Response> } {
     const key = String(id);
     let room = this.rooms.get(key);
     if (!room) {
@@ -186,7 +186,7 @@ export class InMemorySessionRoomNamespace implements SessionRoomNamespaceLike {
       this.rooms.set(key, room);
     }
     return {
-      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+      fetch: (input: Request | string | URL, init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init);
         return room!.fetch(req);
       },
