@@ -1,25 +1,14 @@
 {
-  "name": "@vani/patient",
+  "name": "vani-monorepo",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "test:logic": "node --experimental-strip-types src/lib/__tests__/marathiTemplates.test.ts"
-  },
-  "dependencies": {
-    "lucide-react": "^0.469.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@types/react": "^18.3.18",
-    "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.3.4",
-    "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "dev:doctor": "npm --prefix doctor-dashboard run dev",
+    "dev:patient": "npm --prefix patient-app run dev",
+    "build:doctor": "npm --prefix doctor-dashboard run build",
+    "build:patient": "npm --prefix patient-app run build",
+    "test:patient": "npm --prefix patient-app run test:logic",
+    "docker:up": "docker compose up --build -d",
+    "docker:down": "docker compose down"
   }
 }

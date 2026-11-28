@@ -1,0 +1,28 @@
+services:
+  doctor-dashboard:
+    build:
+      context: ./doctor-dashboard
+      dockerfile: Dockerfile
+    container_name: vani-doctor-dashboard
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - NEXT_TELEMETRY_DISABLED=1
+    restart: unless-stopped
+
+  patient-app:
+    build:
+      context: ./patient-app
+      dockerfile: Dockerfile
+    container_name: vani-patient-app
+    ports:
+      - "5173:5173"
+    environment:
+      - NODE_ENV=production
+      - PORT=5173
+      - HOSTNAME=0.0.0.0
+      - NEXT_TELEMETRY_DISABLED=1
+    restart: unless-stopped
