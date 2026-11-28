@@ -38,7 +38,7 @@ export async function hashPassword(
   const derived = await globalThis.crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt: salt as unknown as BufferSource,
+      salt: salt.buffer as ArrayBuffer,
       iterations,
       hash: 'SHA-256',
     },
