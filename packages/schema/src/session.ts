@@ -94,7 +94,7 @@ export const QuotaBucketStatusSchema = z.object({
   service: z.enum(['stt', 'tts', 'translation']),
   monthKey: z.string(),
   usedUnits: z.number().int().nonnegative(),
-  limitUnits: z.number().int().positive(),
+  limitUnits: z.number().int().nonnegative(),
   remainingUnits: z.number().int().nonnegative(),
   unitLabel: z.enum(['billable_seconds', 'characters']),
   liveEnabled: z.boolean(),
