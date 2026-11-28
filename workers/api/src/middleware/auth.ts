@@ -127,7 +127,7 @@ export function requireAuth(allowedRoles: ActorRole[]) {
  */
 export async function loadAuthorizedSession(
   c: VaniContext,
-  sessionId: string
+  sessionId: string | undefined
 ): Promise<{ session: SessionRow; actor: AuthenticatedActor; repo: VaniRepository }> {
   const actor = c.get('actor');
   if (!actor) {
@@ -135,6 +135,14 @@ export async function loadAuthorizedSession(
       code: 'UNAUTHORIZED',
       status: 401,
       message: 'Authentication required.',
+    });
+  }
+
+  if (!sessionId) {
+    throw new VaniError({
+      code: 'INVALID_SESSION',
+      status: 400,
+      message: 'Session identifier is required.',
     });
   }
 
