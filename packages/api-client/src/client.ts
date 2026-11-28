@@ -226,6 +226,44 @@ export class VaniApiClient {
     );
   }
 
+  /**
+   * Fetches binary audio/mpeg bytes from an authorizedAudioUrl (returned by patientListen,
+   * getPrescriptionAudio, agentStart, agentAnswer, or agentReplay) using the caller's Bearer token.
+   */
+  async fetchAuthorizedAudioBuffer(
+    authorizedAudioUrl: string,
+    token?: string
+  ): Promise<{ buffer: ArrayBuffer; contentType: string; providerMode: string | null }> {
+    const headers: Record<string, string> = {
+      Accept: 'audio/mpeg, application/json',
+    };
+    const resolvedToken = token ?? this.getToken?.() ?? undefined;
+    if (resolvedToken) {
+      headers.Authorization = `Bearer ${resolvedToken}`;
+    }
+
+    const url = /^https?:\/\//i.test(authorizedAudioUrl)
+      ? authorizedAudioUrl
+      : `${this.baseUrl}${authorizedAudioUrl.startsWith('/') ? '' : '/'}${authorizedAudioUrl}`;
+
+    const response = await this.fetchImpl(url, { method: 'GET', headers });
+    const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+
+    if (!response.ok) {
+      if (contentType.includes('application/json')) {
+        const errBody = (await response.json()) as ApiErrorResponse;
+        throw new VaniApiClientError(response.status, errBody);
+      }
+      throw new Error(`Authorized audio fetch failed with HTTP ${response.status}`);
+    }
+
+    return {
+      buffer: await response.arrayBuffer(),
+      contentType,
+      providerMode: response.headers.get('x-vani-provider-mode'),
+    };
+  }
+
   getPrescriptionHistory(sessionId: string, token?: string) {
     return this.request<{ sessionId: string; versions: ApprovedPrescriptionVersion[] }>(
       'GET',
