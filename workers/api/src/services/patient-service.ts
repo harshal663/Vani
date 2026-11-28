@@ -104,7 +104,7 @@ export class PatientService {
 
     if (req.durationSeconds > this.config.sttMaxDurationSeconds) {
       throw new VaniError({
-        code: 'INVALID_INPUT',
+        code: 'AUDIO_TOO_LONG',
         status: 400,
         message: `Audio segment exceeds maximum allowed duration of ${this.config.sttMaxDurationSeconds} seconds.`,
       });
@@ -124,7 +124,10 @@ export class PatientService {
     }
 
     const usingBrowserFallback = Boolean(req.browserFallbackTranscript?.trim());
-    const billableSeconds = usingBrowserFallback ? 0 : computeSttBillableSeconds(req.durationSeconds);
+    const billingProvider = this.config.enableLiveStt ? 'muse' : 'mock';
+    const billableSeconds = usingBrowserFallback
+      ? 0
+      : computeSttBillableSeconds(req.durationSeconds, billingProvider);
 
     try {
       if (!usingBrowserFallback) {
@@ -138,7 +141,8 @@ export class PatientService {
         sampleRateHertz: req.sampleRateHertz,
         durationSeconds: req.durationSeconds,
         languageCode: 'mr-IN',
-        model: 'latest_long',
+        model: this.config.museSttModel as 'muse-voice-transcribe-1.0',
+        purpose: 'patient_intake',
         mockTranscript: req.mockTranscript,
         browserFallbackTranscript: req.browserFallbackTranscript,
         simulateProviderFailure: req.simulateProviderFailure,
@@ -154,9 +158,11 @@ export class PatientService {
         resourceType: 'session',
         resourceId: session.id,
         metadata: {
+          provider: sttRes.provider,
           model: sttRes.model,
           providerMode: sttRes.providerMode,
           billableSeconds: sttRes.billableSeconds,
+          confidenceAvailable: sttRes.confidenceAvailable,
           rawAudioStored: false,
         },
       });
@@ -166,8 +172,12 @@ export class PatientService {
         status: 'INTERPRETING',
         transcript: sttRes.transcript,
         languageCode: 'mr-IN',
-        model: 'latest_long',
+        provider: sttRes.provider,
+        model: sttRes.model,
         confidence: sttRes.confidence,
+        confidenceAvailable: sttRes.confidenceAvailable,
+        audioDurationSeconds: sttRes.audioDurationSeconds,
+        latencyMs: sttRes.latencyMs,
         providerMode: sttRes.providerMode,
         fallbackUsed: sttRes.fallbackUsed,
         billableSeconds: sttRes.billableSeconds,
@@ -337,16 +347,17 @@ export class PatientService {
     let correctionText = req.correctionText?.trim() ?? '';
     if (!correctionText && (req.audioBase64 || req.mockTranscript)) {
       const dur = req.durationSeconds ?? 10;
-      const billable = computeSttBillableSeconds(dur);
+      const billable = computeSttBillableSeconds(dur, this.config.enableLiveStt ? 'muse' : 'mock');
       await this.quota.reserveOrThrow('stt', billable);
       const stt = createSttProvider(this.config);
       const sttRes = await stt.transcribe({
         audioBase64: req.audioBase64,
-        encoding: req.encoding ?? 'WEBM_OPUS',
-        sampleRateHertz: req.sampleRateHertz ?? 16000,
+        encoding: req.encoding ?? 'WAV',
+        sampleRateHertz: req.sampleRateHertz ?? this.config.museSttSampleRate,
         durationSeconds: dur,
         languageCode: 'mr-IN',
-        model: 'latest_long',
+        model: this.config.museSttModel as 'muse-voice-transcribe-1.0',
+        purpose: 'patient_improve',
         mockTranscript: req.mockTranscript,
       });
       correctionText = sttRes.transcript;
