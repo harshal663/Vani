@@ -21,7 +21,7 @@ export interface AppVariables {
 
 export type VaniContext = Context<{ Bindings: VaniEnv; Variables: AppVariables }>;
 
-export function okJson<T>(c: VaniContext, data: T, status: 200 | 201 = 200) {
+export function okJson<T>(c: VaniContext, data: T, status: 200 | 201 = 200): Response {
   return c.json(
     {
       success: true as const,
