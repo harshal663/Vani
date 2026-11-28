@@ -1,0 +1,53 @@
+name = "vani-api"
+main = "workers/api/src/index.ts"
+compatibility_date = "2025-02-14"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "development"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+ENABLE_LIVE_STT = "false"
+ENABLE_LIVE_TTS = "false"
+ENABLE_LIVE_TRANSLATION = "false"
+ENABLE_R2_CACHE = "false"
+QUOTA_STT_MONTHLY_SECONDS = "2400"
+QUOTA_TTS_MONTHLY_CHARS = "500000"
+QUOTA_TRANSLATION_MONTHLY_CHARS = "200000"
+SESSION_TTL_HOURS = "72"
+DATA_RETENTION_DAYS = "30"
+RATE_LIMIT_MAX_REQUESTS = "120"
+RATE_LIMIT_WINDOW_SECONDS = "60"
+TTS_PRIMARY_VOICE = "mr-IN-Chirp3-HD-Kore"
+TTS_FALLBACK_VOICE = "mr-IN-Wavenet-A"
+STT_MAX_DURATION_SECONDS = "55"
+
+# Cloudflare D1 database (free tier)
+# Create locally or via `wrangler d1 create vani-db` before remote deploy
+[[d1_databases]]
+binding = "DB"
+database_name = "vani-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Cloudflare Durable Objects for isolated real-time session rooms (free tier SQLite DOs)
+[[durable_objects.bindings]]
+name = "SESSION_ROOM"
+class_name = "SessionRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionRoom"]
+
+# Optional Cloudflare KV for non-sensitive configuration metadata
+# [[kv_namespaces]]
+# binding = "CONFIG_KV"
+# id = "00000000000000000000000000000000"
+
+# Optional Cloudflare R2 for cached static/non-public audio assets (disabled by default for zero-cost)
+# [[r2_buckets]]
+# binding = "AUDIO_BUCKET"
+# bucket_name = "vani-audio-cache"
+
+# Scheduled retention cleanup (daily at 02:00 UTC)
+[triggers]
+crons = ["0 2 * * *"]
