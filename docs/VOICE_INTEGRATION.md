@@ -37,9 +37,15 @@ All live metered APIs remain **disabled by default** (`ENABLE_LIVE_STT=false`, `
 - **Privacy**: Raw audio is validated and streamed in memory only (`STORE_RAW_AUDIO=false`) and never written to D1, R2, or logs. No patient identifiers or medical histories are transmitted as vocabulary hints.
 
 ### 2.2 Google Cloud TTS Chirp 3 HD (`workers/api/src/providers/tts.ts` + `google-auth.ts`)
-- **OAuth 2.0 Service Account Auth**: Signs RS256 JWT via Web Crypto (`RSASSA-PKCS1-v1_5` + `SHA-256`) and exchanges at `POST https://oauth2.googleapis.com/token` (`scope: https://www.googleapis.com/auth/cloud-platform`). Access tokens are cached in memory until 60s before expiry.
+Supports two authentication modes selected via `GOOGLE_AUTH_MODE`:
+1. **`local_access_token` (Keyless Local Development — Default for `iam.disableServiceAccountKeyCreation`)**:
+   - Uses a short-lived OAuth 2.0 access token obtained from authorized Google Cloud Application Default Credentials (`gcloud auth application-default login`) via `node scripts/refresh-google-local-token.mjs` (never prints or commits the token; writes silently to `.dev.vars` mode `0600`).
+   - Enforces explicit local expiry checks (`GOOGLE_ACCESS_TOKEN_EXPIRES_AT`) and upstream `HTTP 401` expiry detection with refresh guidance.
+   - **Strictly rejected when `ENVIRONMENT="production"`**.
+2. **`service_account` (Preserved OAuth 2.0 Service Account JWT)**:
+   - Signs RS256 JWT via Web Crypto (`RSASSA-PKCS1-v1_5` + `SHA-256`) and exchanges at `POST https://oauth2.googleapis.com/token` (`scope: https://www.googleapis.com/auth/cloud-platform`). Access tokens are cached in memory until 60s before expiry.
 - **Endpoint**: `POST https://texttospeech.googleapis.com/v1/text:synthesize`
-- **Headers**: `Authorization: Bearer <access_token>`, optional `x-goog-user-project: <GOOGLE_CLOUD_PROJECT_ID>`
+- **Headers**: `Authorization: Bearer <access_token>`, `x-goog-user-project: <GOOGLE_CLOUD_PROJECT_ID>` (required for ADC quota attribution)
 - **Request Body**:
   ```json
   {
@@ -49,6 +55,19 @@ All live metered APIs remain **disabled by default** (`ENABLE_LIVE_STT=false`, `
   }
   ```
 - **Validation**: Base64 `audioContent` is decoded and validated for MPEG frame sync (`0xFF 0xE0`) or `ID3` header; empty or malformed payloads fail with `INVALID_PROVIDER_RESPONSE`.
+
+### 2.3 Keyless Production Authentication (Administrator-Approved)
+When the Google Cloud organization policy `iam.disableServiceAccountKeyCreation` is enforced in production, **never** use `GOOGLE_AUTH_MODE=local_access_token` (the Worker explicitly rejects it in production) and **never** weaken the organization policy to export static JSON keys.
+
+Recommended administrator-approved keyless production architecture for Cloudflare Workers → Google Cloud Text-to-Speech:
+1. **OIDC Workload Identity Federation (WIF)**:
+   - Configure a Google Cloud **Workload Identity Pool & OIDC Provider** trusting an administrator-controlled OIDC issuer (e.g., Cloudflare Access / custom short-lived OIDC token issuer or an authorized Google Cloud Run token-broker proxy with attached service account).
+   - Grant the federated identity `roles/iam.workloadIdentityUser` on a dedicated least-privilege service account (e.g., `vani-tts-prod@<PROJECT_ID>.iam.gserviceaccount.com`) with **only** the required Text-to-Speech usage permissions (and quota project access).
+2. **Runtime Token Exchange (Zero Static Keys)**:
+   - Exchange the short-lived OIDC assertion at `POST https://sts.googleapis.com/v1/token` (`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`) for a federated token.
+   - Exchange the federated token at `POST https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/<SA_EMAIL>:generateAccessToken` for a short-lived Google OAuth 2.0 access token scoped strictly to `https://www.googleapis.com/auth/cloud-platform`.
+   - Cache the short-lived access token in memory until 60 seconds prior to expiry and pass `Authorization: Bearer <access_token>` + `x-goog-user-project: <GOOGLE_CLOUD_PROJECT_ID>` to `POST https://texttospeech.googleapis.com/v1/text:synthesize`.
+3. **Alternative Administrator-Approved Option**: Deploy a minimal authenticated **Cloud Run** TTS proxy in the same Google Cloud project using Cloud Run's native attached service account identity (Google Metadata Server short-lived tokens), callable only via mTLS / signed Cloudflare Worker-to-Cloud-Run OIDC identity tokens.
 
 ---
 
@@ -80,7 +99,10 @@ MUSE_STT_ENDPOINT="https://api.meta.ai/v1/asr/transcribe"
 MUSE_STT_LANGUAGE="Marathi"
 MUSE_STT_SAMPLE_RATE="24000"
 
+GOOGLE_AUTH_MODE="local_access_token"
 GOOGLE_CLOUD_PROJECT_ID=""
+GOOGLE_ACCESS_TOKEN=""
+GOOGLE_ACCESS_TOKEN_EXPIRES_AT=""
 GOOGLE_SERVICE_ACCOUNT_EMAIL=""
 GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=""
 
