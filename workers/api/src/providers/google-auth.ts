@@ -1,7 +1,70 @@
 import { VaniError } from '@vani/shared';
+import type { GoogleAuthMode, RuntimeConfig } from '../config/env.js';
 
 const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
+
+export interface GoogleAuthProvider {
+  readonly authMode: GoogleAuthMode;
+  getAccessToken(nowMs?: number): Promise<string>;
+}
+
+export interface GoogleLocalAccessTokenConfig {
+  accessToken: string;
+  environment: string;
+  expiresAtIso?: string;
+}
+
+/**
+ * Local-development-only keyless Google OAuth 2.0 access token provider.
+ * Uses short-lived tokens obtained from authorized Google Cloud Application Default Credentials (ADC)
+ * via `scripts/refresh-google-local-token.mjs` when `iam.disableServiceAccountKeyCreation` is enforced.
+ *
+ * Strictly rejected in production environments. Never logs or returns the token in errors.
+ */
+export class GoogleLocalAccessTokenAuth implements GoogleAuthProvider {
+  public readonly authMode: GoogleAuthMode = 'local_access_token';
+
+  constructor(private readonly cfg: GoogleLocalAccessTokenConfig) {}
+
+  async getAccessToken(nowMs = Date.now()): Promise<string> {
+    if (this.cfg.environment.toLowerCase() === 'production') {
+      throw new VaniError({
+        code: 'PROVIDER_AUTHENTICATION_FAILED',
+        status: 503,
+        message:
+          'GOOGLE_AUTH_MODE=local_access_token is strictly prohibited in production. Configure an administrator-approved keyless production authentication method (e.g. Workload Identity Federation) or service account auth.',
+        retryable: false,
+      });
+    }
+
+    const token = this.cfg.accessToken.trim();
+    if (!token) {
+      throw new VaniError({
+        code: 'MISSING_PROVIDER_CREDENTIALS',
+        status: 503,
+        message:
+          'GOOGLE_ACCESS_TOKEN is not configured for local_access_token mode. Generate a short-lived ADC token locally using: node scripts/refresh-google-local-token.mjs',
+        retryable: false,
+      });
+    }
+
+    if (this.cfg.expiresAtIso) {
+      const expMs = Date.parse(this.cfg.expiresAtIso);
+      if (Number.isFinite(expMs) && expMs <= nowMs) {
+        throw new VaniError({
+          code: 'PROVIDER_AUTHENTICATION_FAILED',
+          status: 502,
+          message:
+            'Local Google OAuth access token has expired. Refresh it locally using: node scripts/refresh-google-local-token.mjs',
+          retryable: false,
+        });
+      }
+    }
+
+    return token;
+  }
+}
 
 export interface GoogleServiceAccountConfig {
   clientEmail: string;
@@ -78,7 +141,8 @@ export function clearGoogleAuthTokenCache(): void {
  * - Caches short-lived access tokens until 60s before expiry.
  * - Never logs or exposes private keys or OAuth access tokens.
  */
-export class GoogleServiceAccountAuth {
+export class GoogleServiceAccountAuth implements GoogleAuthProvider {
+  public readonly authMode: GoogleAuthMode = 'service_account';
   private readonly scope: string;
   private readonly tokenUrl: string;
   private readonly timeoutMs: number;
@@ -223,4 +287,36 @@ export class GoogleServiceAccountAuth {
     const signature = base64UrlEncodeBytes(new Uint8Array(sigBuffer));
     return `${signingInput}.${signature}`;
   }
+}
+
+/**
+ * Factory selecting between preserved `service_account` JWT auth and local-only `local_access_token` ADC auth.
+ * Explicitly rejects `local_access_token` in production.
+ */
+export function createGoogleAuthProvider(
+  config: RuntimeConfig,
+  fetchImpl?: typeof fetch
+): GoogleAuthProvider {
+  if (config.googleAuthMode === 'local_access_token') {
+    if (config.environment.toLowerCase() === 'production') {
+      throw new VaniError({
+        code: 'PROVIDER_AUTHENTICATION_FAILED',
+        status: 503,
+        message:
+          'GOOGLE_AUTH_MODE=local_access_token is strictly prohibited in production.',
+        retryable: false,
+      });
+    }
+    return new GoogleLocalAccessTokenAuth({
+      accessToken: config.googleAccessToken,
+      environment: config.environment,
+      expiresAtIso: config.googleAccessTokenExpiresAt || undefined,
+    });
+  }
+
+  return new GoogleServiceAccountAuth({
+    clientEmail: config.googleServiceAccountEmail,
+    privateKeyPem: config.googleServiceAccountPrivateKey,
+    fetchImpl,
+  });
 }
