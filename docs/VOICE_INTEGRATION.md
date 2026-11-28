@@ -144,25 +144,43 @@ To activate live providers after explicit approval:
 
 ---
 
-## 6. Executable Live Smoke-Test Procedure
+## 6. Executable Live Smoke-Test Procedure & Verified Standalone Result
 
-Prepared in [scripts/smoke-test-voice.mjs](file:///Users/nafisdevtale/Documents/GitHub/Vani/scripts/smoke-test-voice.mjs) using the non-clinical Marathi test sentence:
-`"नमस्कार, आज आपण वाणी प्रणालीची चाचणी करत आहोत."`
+Prepared in [scripts/smoke-test-voice.mjs](file:///Users/nafisdevtale/Documents/GitHub/Vani/scripts/smoke-test-voice.mjs) (with mandatory atomic local D1 `api_usage` quota reservation) using the non-clinical Marathi test sentence:
+`"नमस्कार, आज आपण वाणी प्रणालीची चाचणी करत आहोत."` (`46` characters).
 
 ```bash
-# 1. Dry-run preflight (zero external API calls)
+# 1. Dry-run preflight (zero external API calls, read-only local D1 usage check)
 node scripts/smoke-test-voice.mjs
 
 # 2. Authorized Google Chirp 3 HD TTS live smoke test (outputs /tmp/vani-chirp3-smoke.mp3)
-node scripts/smoke-test-voice.mjs --authorize-live --tts
+ENABLE_LIVE_TTS=true node scripts/smoke-test-voice.mjs --authorize-live --tts
 
-# 3. Authorized Meta Muse STT live smoke test (requires a mono 16-bit PCM WAV at 24kHz or 16kHz)
+# 3. Authorized Meta Muse STT live smoke test (disabled by default; requires ENABLE_LIVE_STT=true & QUOTA_MUSE_MONTHLY_SECONDS>0)
 node scripts/smoke-test-voice.mjs --authorize-live --stt --wav /path/to/marathi-test.wav
 ```
 
+### Verified Standalone Live Chirp 3 HD Result
+- **Status**: **LIVE-VERIFIED (Standalone)**
+- **Provider / Voice / Format**: `google_chirp3_hd` / `mr-IN-Chirp3-HD-Kore` / `mr-IN` / `MP3`
+- **Authentication / Project**: `local_access_token` (ADC) / `vani-516121` (`x-goog-user-project`)
+- **Latency / Size**: `983 ms` / `12,576 bytes` (`/tmp/vani-chirp3-smoke.mp3`, verified valid MPEG-2 Layer 3 header `fff344c4...`, 300 MPEG sync frames)
+- **Quota Accounting**: `46` characters reserved atomically in local D1 `api_usage` (`1638 / 500000` monthly characters)
+
+### Minimal Separately Authorized Live Worker Verification Procedure (Optional — Do Not Run Unapproved)
+1. Refresh the short-lived ADC token if expired: `node scripts/refresh-google-local-token.mjs`
+2. Confirm `ENABLE_LIVE_STT="false"` and `QUOTA_MUSE_MONTHLY_SECONDS="0"` in `.dev.vars`.
+3. Temporarily set `ENABLE_LIVE_TTS="true"` in `.dev.vars` and start `npm run dev`.
+4. Run one synthetic session (`login → createSession → consent → patientInterpret → POST /patient/listen` twice), verifying:
+   - First `POST /patient/listen` returns `providerMode: "live"`, `cacheHit: false`, `audioAvailable: true`, and valid MP3 bytes via `GET <authorizedAudioUrl>`.
+   - Second `POST /patient/listen` returns `cacheHit: true` with zero additional characters added to `GET /api/v1/usage`.
+5. Immediately restore `ENABLE_LIVE_TTS="false"` in `.dev.vars` to preserve zero-cost default operation.
+
 ---
 
-## 7. Remaining Limitations
+## 7. Remaining Limitations & Verification Distinctions
 
-- Live Meta Muse and Google Chirp 3 HD endpoints have been verified against official documentation and mocked HTTP provider tests, **not** invoked against live external credentials yet (credentials absent & live calls unapproved).
-- Real clinical use remains blocked pending curated formulary replacement, native Marathi speaker & pharmacist review of templates/pronunciation, and legal/privacy/provider data-handling review.
+- **Standalone Live Verification**: **PASSED** for Google Cloud TTS Chirp 3 HD (`mr-IN-Chirp3-HD-Kore`). **NOT executed** for Meta Muse STT (remains disabled with zero quota).
+- **Worker Runtime Verification**: **PASSED (Mocked HTTP / Local D1)** across all 6 TTS workflows (`tests/integration/tts-workflow-verification.test.ts`). Live Worker-to-Google synthesis with `ENABLE_LIVE_TTS=true` awaits separate authorization.
+- **Actual Frontend Verification**: Pending integration in the React/Next.js frontend workspaces (`origin/main`) using `@vani/api-client`.
+- **Clinical Safety Gate**: Real clinical use remains blocked pending curated formulary replacement, native Marathi speaker & pharmacist review of templates/pronunciation, and legal/privacy/provider data-handling review.
