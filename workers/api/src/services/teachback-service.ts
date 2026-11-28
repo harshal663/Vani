@@ -305,24 +305,27 @@ export class TeachbackService {
 
     let rawAnswerText = req.textAnswer ?? '';
     let recognitionConfidence: number | undefined = req.mockConfidence;
+    let confidenceAvailable = typeof req.mockConfidence === 'number';
 
     if (req.inputMode === 'voice') {
       const dur = req.durationSeconds ?? 5;
-      const billable = computeSttBillableSeconds(dur);
+      const billable = computeSttBillableSeconds(dur, this.config.enableLiveStt ? 'muse' : 'mock');
       await this.quota.reserveOrThrow('stt', billable);
       const stt = createSttProvider(this.config);
       const sttRes = await stt.transcribe({
         audioBase64: req.audioBase64,
-        encoding: req.encoding ?? 'WEBM_OPUS',
-        sampleRateHertz: req.sampleRateHertz ?? 16000,
+        encoding: req.encoding ?? 'WAV',
+        sampleRateHertz: req.sampleRateHertz ?? this.config.museSttSampleRate,
         durationSeconds: dur,
         languageCode: 'mr-IN',
-        model: 'latest_short',
+        model: this.config.museSttModel as 'muse-voice-transcribe-1.0',
+        purpose: 'teachback_answer',
         mockTranscript: req.mockTranscript,
         mockConfidence: req.mockConfidence,
       });
       rawAnswerText = sttRes.transcript;
-      recognitionConfidence = sttRes.confidence;
+      recognitionConfidence = sttRes.confidence ?? undefined;
+      confidenceAvailable = sttRes.confidenceAvailable;
     }
 
     const expectedAnswer = JSON.parse(targetQuestion.expected_answer_json) as ExpectedTeachbackAnswer;
@@ -334,6 +337,7 @@ export class TeachbackService {
       rawAnswerText,
       touchValue: req.touchValue,
       recognitionConfidence,
+      confidenceAvailable,
     });
 
     // Compute updated question states to determine next question and agent state
