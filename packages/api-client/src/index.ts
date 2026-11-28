@@ -22,3 +22,17 @@ export { STRUCTURAL_SAFETY_DISCLAIMER, validatePrescriptionItems } from '@vani/s
 export { VaniApiClient, VaniApiClientError, type VaniClientConfig } from './client.js';
 export { VaniSessionRealtimeClient, type RealtimeClientOptions } from './realtime.js';
 export { SYNTHETIC_INTEGRATION_FIXTURES } from './fixtures.js';
+export {
+  convertAudioBlobToPcmWav,
+  encodeFloat32ToPcmWav,
+  mixToMono,
+  resampleMonoPcm,
+  uint8ArrayToBase64,
+  type EncodedWavAudio,
+  type MuseTargetSampleRate,
+} from './wav-encoder.js';
+export {
+  VoiceConversationController,
+  type VoiceOrchestratorSnapshot,
+  type VoiceStateListener,
+} from './voice-orchestrator.js';
