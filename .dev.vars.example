@@ -16,8 +16,15 @@ MUSE_STT_ENDPOINT="https://api.meta.ai/v1/asr/transcribe"
 MUSE_STT_LANGUAGE="Marathi"
 MUSE_STT_SAMPLE_RATE="24000"
 
-# Google Cloud Text-to-Speech (Chirp 3 HD, OAuth 2.0 Service Account) & Translation NMT
+# Google Cloud Text-to-Speech (Chirp 3 HD) & Translation NMT
+# Auth modes:
+#   - "local_access_token": Keyless local dev via Google Cloud ADC short-lived token (prohibited in production).
+#     Use `node scripts/refresh-google-local-token.mjs` to populate GOOGLE_ACCESS_TOKEN silently.
+#   - "service_account": OAuth 2.0 JWT service account auth (requires private key when org policy allows).
+GOOGLE_AUTH_MODE="local_access_token"
 GOOGLE_CLOUD_PROJECT_ID=""
+GOOGLE_ACCESS_TOKEN=""
+GOOGLE_ACCESS_TOKEN_EXPIRES_AT=""
 GOOGLE_SERVICE_ACCOUNT_EMAIL=""
 GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=""
 GOOGLE_TRANSLATION_API_KEY=""
