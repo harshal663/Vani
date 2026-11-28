@@ -161,7 +161,10 @@ export class AudioService {
       }
     }
 
-    // 3. Reserve TTS character quota atomically BEFORE calling provider
+    // 3. Instantiate TTS provider before reserving quota so invalid config (e.g. local_access_token in production) fails fast without consuming quota
+    const provider = createTtsProvider(this.config);
+
+    // 4. Reserve TTS character quota atomically BEFORE calling provider
     const reserved = await this.quota.tryReserve('tts', params.text.length);
     if (!reserved) {
       return {
@@ -178,8 +181,7 @@ export class AudioService {
       };
     }
 
-    // 4. Call TTS provider (mock by default under zero-cost policy; live Google Chirp 3 HD when enabled)
-    const provider = createTtsProvider(this.config);
+    // 5. Call TTS provider (mock by default under zero-cost policy; live Google Chirp 3 HD when enabled)
     try {
       const ttsRes = await provider.synthesize({
         text: params.text,
