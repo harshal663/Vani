@@ -1,0 +1,37 @@
+# VANI Local Development Environment Variables (.dev.vars)
+# Copy to .dev.vars for local wrangler dev. NEVER commit real secrets.
+# All metered external Google services are DISABLED by default (zero-cost policy).
+
+ENVIRONMENT="development"
+ALLOWED_ORIGINS="http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+
+# Feature flags — keep false for INR 0 local development and testing
+ENABLE_LIVE_STT="false"
+ENABLE_LIVE_TTS="false"
+ENABLE_LIVE_TRANSLATION="false"
+ENABLE_R2_CACHE="false"
+
+# Conservative monthly free-tier safety caps (verified before enabling live services)
+QUOTA_STT_MONTHLY_SECONDS="2400"
+QUOTA_TTS_MONTHLY_CHARS="500000"
+QUOTA_TRANSLATION_MONTHLY_CHARS="200000"
+
+# Session & retention configuration
+SESSION_TTL_HOURS="72"
+DATA_RETENTION_DAYS="30"
+RATE_LIMIT_MAX_REQUESTS="120"
+RATE_LIMIT_WINDOW_SECONDS="60"
+
+# Voice configuration
+TTS_PRIMARY_VOICE="mr-IN-Chirp3-HD-Kore"
+TTS_FALLBACK_VOICE="mr-IN-Wavenet-A"
+STT_MAX_DURATION_SECONDS="55"
+
+# Server-side signing secret (replace with high-entropy secret via `wrangler secret put` in prod)
+TOKEN_PEPPER="vani-local-dev-pepper-change-in-production"
+
+# Optional Google Cloud credentials (only required when ENABLE_LIVE_* is true)
+GOOGLE_CLOUD_PROJECT_ID=""
+GOOGLE_STT_API_KEY=""
+GOOGLE_TTS_API_KEY=""
+GOOGLE_TRANSLATION_API_KEY=""
