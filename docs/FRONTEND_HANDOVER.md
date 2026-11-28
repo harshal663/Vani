@@ -59,7 +59,8 @@ Verified browser-safe ESM bundle (`packages/api-client/src/index.ts`, 0 Worker/N
 Actual exported symbols from `@vani/api-client`:
 - **REST & Error Classes**: `VaniApiClient`, `VaniApiClientError`
 - **Realtime Client**: `VaniSessionRealtimeClient`
-- **Endpoints & Schemas**: `API_PREFIX`, `API_ENDPOINTS`, all Zod schemas & enums (`PatientStateEnum`, `DoctorStateEnum`, `AgentStateEnum`, `DraftStatusEnum`, `ValidationLevelEnum`, `WsEventSchema`, `WsEventTypeEnum`, etc.)
+- **Audio WAV Encoding & Turn-Taking**: `convertAudioBlobToPcmWav`, `encodeFloat32ToPcmWav`, `mixToMono`, `resampleMonoPcm`, `uint8ArrayToBase64`, `VoiceConversationController`
+- **Endpoints & Schemas**: `API_PREFIX`, `API_ENDPOINTS`, all Zod schemas & enums (`PatientStateEnum`, `DoctorStateEnum`, `AgentStateEnum`, `VoiceTurnStateEnum`, `DraftStatusEnum`, `ValidationLevelEnum`, `WsEventSchema`, `WsEventTypeEnum`, etc.)
 - **Browser-Side Prescription Parser & Safety**: `parsePrescription`, `revalidatePrescriptionDraftItems`, `validatePrescriptionItems`, `STRUCTURAL_SAFETY_DISCLAIMER`
 - **Synthetic Dictionary**: `SYNTHETIC_MEDICINE_DICTIONARY`, `getDictionaryVersion`, `lookupExactMedicine`, `suggestMedicines`
 - **Doctor Dictation (Wispr Flow & Manual)**: `WisprFlowTextareaSource`, `ManualDictationSource`, `detectVoiceApprovalCommand`
@@ -179,18 +180,24 @@ await vaniClient.submitConsent(
   patientAccessToken
 );
 
-// 2. Transcribe Marathi audio (<= 55s; mock provider active by default)
+// 2. Convert browser MediaRecorder Blob to genuine 24 kHz mono 16-bit PCM WAV (for Meta Muse STT)
+//    and transcribe (mock provider active by default until ENABLE_LIVE_STT=true)
+const wav = await convertAudioBlobToPcmWav(recordedBlob, { targetSampleRate: 24000, maxDurationSeconds: 55 });
 const tr = await vaniClient.patientTranscribe(
   sessionId,
   {
-    encoding: 'WEBM_OPUS',
-    sampleRateHertz: 16000,
-    durationSeconds: 16,
+    audioBase64: wav.audioBase64,
+    encoding: 'WAV',
+    sampleRateHertz: wav.sampleRateHertz,
+    durationSeconds: wav.durationSeconds,
     languageCode: 'mr-IN',
+    // Optional in local zero-cost mock mode:
     mockTranscript: SYNTHETIC_INTEGRATION_FIXTURES.patientMarathiTranscripts.feverAndHeadache,
   },
   patientAccessToken
 );
+// tr.data includes: { transcript, provider, model: "muse-voice-transcribe-1.0",
+//   confidence: null, confidenceAvailable: false, audioDurationSeconds, latencyMs, providerMode }
 
 // 3. Deterministically interpret transcript into structured patient draft
 const draftRes = await vaniClient.patientInterpret(
@@ -602,7 +609,9 @@ try {
 
 ## 11. Current Mock vs. Live Provider Limitations
 
-- **STT (`ENABLE_LIVE_STT=false`)**: Returns `providerMode: "mock"` using `mockTranscript` (or synthetic default Marathi text). To exercise browser speech without consuming STT quota, pass `browserFallbackTranscript` (`providerMode: "fallback"`, `billableSeconds: 0`).
-- **TTS (`ENABLE_LIVE_TTS=false`)**: Returns `providerMode: "mock"` (or `"static"` for fixed UI prompts) with a valid silent MPEG-1 Layer 3 frame stub (96 bytes). Real Marathi speech audio requires explicitly enabling live Google Cloud TTS (`mr-IN-Chirp3-HD-Kore` / `mr-IN-Wavenet-A`) with configured credentials and quota caps.
+- **Meta Muse STT (`muse-voice-transcribe-1.0`, `ENABLE_LIVE_STT=false`)**: Metered API with `QUOTA_MUSE_MONTHLY_SECONDS=0` by default. In mock mode returns `providerMode: "mock"`, `confidenceAvailable: false` (unless `mockConfidence` is passed). In live mode requires validated mono 16-bit PCM WAV (24 kHz preferred or 16 kHz, ≤55s) and returns `confidence: null`, `confidenceAvailable: false`. Use `browserFallbackTranscript` for zero-quota browser fallback.
+- **Google Chirp 3 HD TTS (`mr-IN-Chirp3-HD-Kore`, `ENABLE_LIVE_TTS=false`)**: Uses server-side OAuth 2.0 Service Account auth when enabled. In mock mode returns `providerMode: "mock"` (or `"static"` for fixed prompts) with a valid silent MP3 frame stub (96 bytes).
+- **Turn-Taking Guard (`VoiceConversationController`)**: Use `VoiceConversationController` from `@vani/api-client` to coordinate `IDLE → RECORDING → TRANSCRIBING → PROCESSING → READY_FOR_REVIEW → SYNTHESIZING → PLAYING_AUDIO → AWAITING_RESPONSE → EVALUATING → COMPLETED | ERROR`, block mic capture during TTS playback, and ignore stale audio responses across draft revisions.
 - **Translation (`ENABLE_LIVE_TRANSLATION=false`)**: Returns `translationStatus: "MOCK_TRANSLATED"` and `translationProviderMode: "mock"`, explicitly prefixed with `[SIMULATED MACHINE TRANSLATION — PATIENT-REPORTED, NOT A DIAGNOSIS]`. When quota is exhausted or live translation fails, `translationStatus` is `"UNAVAILABLE"` and `englishClinicalBrief` is `null` while the approved Marathi note is preserved.
+- **See also**: [docs/VOICE_INTEGRATION.md](file:///Users/nafisdevtale/Documents/GitHub/Vani/docs/VOICE_INTEGRATION.md) for credential setup, quota caps, and live smoke-test commands.
 - **Synthetic Data Only**: Medicine IDs (`SYN_MED_001`–`SYN_MED_025`), clinic/doctor accounts, and Marathi templates are synthetic demonstration records and require professional pharmacist, native Marathi linguistic, and clinical/legal review prior to real patient use.
