@@ -1,3 +1,4 @@
+// purpose: Top navigation bar displaying localized Vani Clinic brand, language switcher, and 4-step progress indicator.
 import type { SessionState } from "../types/vani.ts";
 import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
 import { toMarathiDigits } from "../lib/marathiTemplates.ts";
@@ -16,6 +17,7 @@ function getStepIndex(state: SessionState): number {
     case "intake_chief":
     case "intake_q1":
     case "intake_q2":
+    case "intake_confirm":
     case "waiting":
       return 1;
     case "care_plan":

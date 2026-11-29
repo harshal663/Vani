@@ -1,3 +1,4 @@
+// purpose: Patient DPDP consent screen with voice playback, provider disclosure, and 1-tap accept.
 import { useEffect } from "react";
 import { Check, ShieldCheck, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "../types/vani.ts";
@@ -38,7 +39,7 @@ export function ConsentScreen({
 
   return (
     <>
-      <main className="main-stage">
+      <main className="main-stage" data-testid="consent-screen">
         {deletedNotice && (
           <div className="semantic-box semantic-success" role="status">
             <div className="semantic-header">
@@ -119,6 +120,20 @@ export function ConsentScreen({
               <li key={idx}>{point}</li>
             ))}
           </ul>
+
+          <p
+            data-testid="consent-dpdp-disclosure"
+            className="body-mr"
+            style={{
+              marginTop: "14px",
+              paddingTop: "12px",
+              borderTop: "1px solid var(--border-soft)",
+              fontSize: "15px",
+              color: "var(--text-muted)",
+            }}
+          >
+            {t.dpdpNotice}
+          </p>
         </section>
       </main>
 
@@ -126,6 +141,7 @@ export function ConsentScreen({
         <button
           type="button"
           className="btn btn-primary btn-full"
+          data-testid="consent-accept-btn"
           onClick={onAgree}
           style={{ minHeight: "56px", fontSize: "20px" }}
         >

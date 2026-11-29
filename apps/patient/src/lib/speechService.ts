@@ -1,10 +1,57 @@
+// purpose: Patient speech capture (MU-9 WAV), browser TTS fallback, offline care-plan cache, and VaniApiClient/WS transport.
+import {
+  NoMicrophoneError,
+  PermissionDeniedAudioError,
+  VaniApiClient,
+  VaniSessionSocket,
+  encodeWav16k,
+  isVaniApiError,
+  resolveApiBaseUrl,
+  startWavCapture,
+  type PrescriptionVersion,
+  type SessionSnapshot,
+  type SttPurpose,
+  type WavCaptureSession,
+  type WebSocketLike,
+  type WsEvent,
+} from "@vani/api-client";
+import {
+  MAX_INTAKE_RETRIES,
+  applyChipEdits,
+  buildChipsFromFields,
+  composeCleanMarathiStory,
+} from "@vani/funnel";
+import type {
+  ClinicalBrief,
+  ConfirmDecision,
+  GetIntakeResponse,
+  IntakeConfirmResponse,
+  IntakeEditAction,
+  IntakeFields,
+  IntakeRefineResponse,
+  IntakeState,
+  LangCode,
+  TeachbackResult as SchemaTeachbackResult,
+  TemplateLibrary,
+  TranslateStatus,
+} from "@vani/schema";
+import {
+  composePrescriptionSentence,
+  extractAllergyMr,
+  extractCurrentMedsMr,
+  extractDurationMr,
+  extractFeverMr,
+  getTemplateLibrary,
+} from "@vani/templates";
 import type {
   IntakeData,
+  IntakeFunnelDraft,
+  RxItem,
   RxVersion,
   SpeechEngineMode,
   TeachbackResult,
 } from "../types/vani.ts";
-import type { Language } from "./i18n.ts";
+import { toLangCode, toShortLang, type Language } from "./i18n.ts";
 
 export interface MissedMedicinePayload {
   medicineName: string;
@@ -21,11 +68,46 @@ export interface PostTeachbackPayload {
   language?: Language;
 }
 
-const LANG_TO_BCP47: Record<Language, string> = {
+export interface BackendConfigOverrides {
+  token?: string;
+  sessionId?: string;
+  isTokenRoute?: boolean;
+}
+
+export interface ResolvedBackendConfig {
+  token: string;
+  sessionId: string;
+  backendEnabled: boolean;
+  apiBaseUrl: string;
+}
+
+export interface SessionUpdateHandlers {
+  onRxLocked: (rx: RxVersion) => void;
+  onStatusChange?: (connected: boolean) => void;
+  onIntakeState?: (payload: {
+    state: IntakeState;
+    rev: number;
+    retries: number;
+    message?: string;
+  }) => void;
+  onIntakeBrief?: (brief: ClinicalBrief) => void;
+  onTranslationReady?: (payload: {
+    briefEn: string | null;
+    translateStatus: TranslateStatus;
+    translateProvider: string | null;
+  }) => void;
+  onTeachbackResult?: (result: SchemaTeachbackResult) => void;
+  onSessionClosed?: (reason: string) => void;
+  onSnapshot?: (snapshot: SessionSnapshot) => void;
+}
+
+const LANG_TO_BCP47: Record<Language, LangCode> = {
   mr: "mr-IN",
   hi: "hi-IN",
   en: "en-IN",
 };
+
+const DISCLOSED_PROVIDERS = ["Meta Muse STT", "Google Cloud Translation"];
 
 export interface SpeechCallbacks {
   onStart?: () => void;
@@ -77,14 +159,231 @@ declare global {
 const MAX_LISTEN_MS = 60_000;
 const SILENCE_AUTO_STOP_MS = 2_500;
 const INITIAL_NO_SPEECH_MS = 8_000;
-const DEFAULT_DOCTOR_SYNC_URL =
-  (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_DOCTOR_API_URL) ||
-  "http://localhost:3000";
-const SESSION_POLL_INTERVAL_MS = 2_500;
+const CARE_PLAN_CACHE_PREFIX = "vani_care_plan:";
+const SESSION_POLL_INTERVAL_MS = 5_000;
 
-export function detectLiveSyncFromUrl(): boolean {
-  if (typeof window === "undefined") return false;
-  return new URLSearchParams(window.location.search).get("sync") === "1";
+function sanitizeTokenParam(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+}
+
+function extractPathToken(pathname: string): string {
+  const match = /^\/s\/([^/?#]+)/.exec(pathname);
+  return sanitizeTokenParam(match?.[1] ? decodeURIComponent(match[1]) : "");
+}
+
+export function detectLiveSyncFromUrl(overrides?: BackendConfigOverrides): boolean {
+  return resolveBackendConfig(overrides).backendEnabled;
+}
+
+export function resolveBackendConfig(
+  overrides?: BackendConfigOverrides
+): ResolvedBackendConfig {
+  const apiBaseUrl = resolveApiBaseUrl();
+  if (typeof window === "undefined") {
+    const token = sanitizeTokenParam(overrides?.token) || "vn_demo_8421";
+    const sessionId = sanitizeTokenParam(overrides?.sessionId) || token;
+    return {
+      token,
+      sessionId,
+      backendEnabled: Boolean(overrides?.isTokenRoute),
+      apiBaseUrl,
+    };
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const pathToken = extractPathToken(window.location.pathname);
+  const queryToken = sanitizeTokenParam(params.get("token"));
+  const queryShort = sanitizeTokenParam(params.get("s"));
+  const querySessionId = sanitizeTokenParam(params.get("sessionId") || params.get("sid"));
+  const propToken = sanitizeTokenParam(overrides?.token);
+  const propSessionId = sanitizeTokenParam(overrides?.sessionId);
+
+  const token = propToken || queryToken || pathToken || queryShort || "vn_demo_8421";
+  const sessionId = propSessionId || querySessionId || queryShort || token;
+
+  const hasEnvApiBase = Boolean(
+    typeof process !== "undefined" && process.env?.NEXT_PUBLIC_API_BASE?.trim()
+  );
+  const hasExplicitPair =
+    Boolean(propSessionId || querySessionId || queryShort) &&
+    Boolean(propToken || queryToken || pathToken);
+
+  const backendEnabled =
+    params.get("sync") === "1" ||
+    Boolean(overrides?.isTokenRoute) ||
+    Boolean(pathToken) ||
+    (hasEnvApiBase && hasExplicitPair);
+
+  return {
+    token,
+    sessionId,
+    backendEnabled,
+    apiBaseUrl,
+  };
+}
+
+function normalizeDisplayForm(raw: RxItem["rawForm"]): RxItem["form"] {
+  if (raw === "capsule") return "capsule";
+  if (raw === "syrup" || raw === "suspension" || raw === "drops") return "syrup";
+  return "tablet";
+}
+
+export function mapPrescriptionVersionToRx(pv: PrescriptionVersion): RxVersion {
+  return {
+    version: pv.version,
+    lockedAt: new Date(pv.lockedAt * 1000).toISOString(),
+    amended: pv.version > 1 || Boolean(pv.amendmentReason),
+    items: pv.items.map((item) => {
+      const line = pv.marathiLines?.find((m) => m.idx === item.idx);
+      const marathiText =
+        line?.marathiText ||
+        composePrescriptionSentence({
+          drugName: `${item.drugName} ${item.strength}`.trim(),
+          form: item.form,
+          slots: item.slots,
+          food: item.food,
+          days: item.days,
+          prn: item.prn,
+        });
+      return {
+        id: item.drugId ? `${item.drugId}-${item.idx}` : `rx-${item.idx}`,
+        idx: item.idx,
+        drug: item.drugName,
+        strength: item.strength,
+        form: normalizeDisplayForm(item.form),
+        rawForm: item.form,
+        slots: item.slots,
+        food: item.food,
+        days: item.days ?? 0,
+        daysNullable: item.days,
+        prn: item.prn,
+        marathiText,
+      };
+    }),
+  };
+}
+
+export function cacheCarePlanOffline(sessionId: string, rx: RxVersion): void {
+  if (typeof window === "undefined" || !sessionId) return;
+  try {
+    window.localStorage.setItem(`${CARE_PLAN_CACHE_PREFIX}${sessionId}`, JSON.stringify(rx));
+  } catch {
+    // Ignore storage quota errors
+  }
+  try {
+    navigator.serviceWorker?.controller?.postMessage({
+      type: "CACHE_CARE_PLAN",
+      key: sessionId,
+      payload: rx,
+    });
+  } catch {
+    // Ignore SW messaging errors
+  }
+}
+
+export function readOfflineCarePlan(sessionId: string): RxVersion | null {
+  if (typeof window === "undefined" || !sessionId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${CARE_PLAN_CACHE_PREFIX}${sessionId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RxVersion;
+    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed cached payload
+  }
+  return null;
+}
+
+export function clearOfflineCarePlan(sessionId: string): void {
+  if (typeof window === "undefined" || !sessionId) return;
+  try {
+    window.localStorage.removeItem(`${CARE_PLAN_CACHE_PREFIX}${sessionId}`);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    navigator.serviceWorker?.controller?.postMessage({
+      type: "CLEAR_CARE_PLAN",
+      key: sessionId,
+    });
+  } catch {
+    // Ignore SW messaging errors
+  }
+}
+
+function createPatientWebSocketFactory(): ((url: string) => WebSocketLike) | undefined {
+  if (typeof globalThis.WebSocket !== "function") {
+    return undefined;
+  }
+  return (rawUrl: string) => {
+    const parsed = new URL(rawUrl);
+    const token = parsed.searchParams.get("token");
+    if (token && parsed.searchParams.get("role") === "patient") {
+      parsed.searchParams.delete("token");
+      parsed.searchParams.set("sessionToken", token);
+    }
+    return new globalThis.WebSocket(parsed.toString()) as unknown as WebSocketLike;
+  };
+}
+
+function buildLocalRefineFallback(
+  sessionId: string,
+  input: {
+    transcript: string;
+    followupAnswers?: Record<string, string>;
+    lang: Language;
+    priorRetries?: number;
+  }
+): IntakeRefineResponse {
+  const transcript = input.transcript.trim();
+  const answers = input.followupAnswers ?? {};
+  const durationText = answers.duration?.trim() || extractDurationMr(transcript);
+  const fever = answers.fever === "yes" || answers.fever === "no" ? answers.fever : extractFeverMr(transcript);
+  const allergyText = answers.allergy?.trim() || extractAllergyMr(transcript);
+  const currentMedsText = answers.currentMeds?.trim() || extractCurrentMedsMr(transcript);
+
+  const negatives: string[] = [];
+  if (fever === "no") negatives.push("ताप");
+  if (allergyText === "नाही" || allergyText?.toLowerCase() === "none") {
+    negatives.push("ॲलर्जी");
+  }
+
+  const fields: IntakeFields = {
+    complaint: transcript || null,
+    duration_text: durationText ?? null,
+    duration_days: null,
+    severity: null,
+    associated: fever === "yes" ? ["ताप"] : [],
+    negatives,
+    allergies:
+      allergyText && allergyText !== "नाही" && allergyText.toLowerCase() !== "none"
+        ? [allergyText]
+        : [],
+    current_meds:
+      currentMedsText && currentMedsText !== "नाही" && currentMedsText.toLowerCase() !== "none"
+        ? [currentMedsText]
+        : [],
+    other: null,
+  };
+
+  const chips = buildChipsFromFields(fields, toShortLang(input.lang));
+  const cleanMr = transcript ? composeCleanMarathiStory(fields) : "";
+
+  return {
+    sessionId,
+    state: "awaiting_confirm",
+    rev: 1,
+    retries: input.priorRetries ?? 0,
+    fields,
+    cleanMr,
+    chips,
+    urgentFlagCount: 0,
+    source: "rules",
+    checks: { pass: true, failures: [] },
+  };
 }
 
 export class SpeechService {
@@ -93,8 +392,16 @@ export class SpeechService {
   private simulateOutage = false;
   private workerBaseUrl = "";
   private liveSync = false;
+  private sessionId = "vn_demo_8421";
+  private patientToken = "";
+  private sttPurpose: SttPurpose = "intake";
+  private sttQid: string | undefined = undefined;
+  private activeRxVersion = 1;
+  private itemIdxMap = new Map<string, number>();
+  private apiClient: VaniApiClient;
 
   private recognition: SpeechRecognitionLike | null = null;
+  private wavSession: WavCaptureSession | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private audioChunks: Blob[] = [];
   private maxCapTimer: number | null = null;
@@ -104,7 +411,6 @@ export class SpeechService {
   private isCancelled = false;
   private activeTranscript = "";
   private activeCallbacks: SpeechCallbacks | null = null;
-  private currentAudio: HTMLAudioElement | null = null;
 
   constructor(
     mode: SpeechEngineMode = "browser",
@@ -113,14 +419,48 @@ export class SpeechService {
   ) {
     this.mode = mode;
     this.liveSync = liveSync;
-    this.workerBaseUrl =
-      workerBaseUrl || (liveSync || mode === "worker" ? DEFAULT_DOCTOR_SYNC_URL : "");
+    this.workerBaseUrl = workerBaseUrl || resolveApiBaseUrl();
+    this.apiClient = new VaniApiClient({ baseUrl: this.workerBaseUrl });
+  }
+
+  configureBackend(config: {
+    enabled: boolean;
+    baseUrl?: string;
+    sessionId: string;
+    patientToken: string;
+  }): void {
+    this.liveSync = config.enabled;
+    this.sessionId = config.sessionId;
+    this.patientToken = config.patientToken;
+    this.workerBaseUrl = config.baseUrl ? resolveApiBaseUrl(config.baseUrl) : resolveApiBaseUrl();
+    this.apiClient = new VaniApiClient({
+      baseUrl: this.workerBaseUrl,
+      patientToken: config.patientToken || undefined,
+    });
+  }
+
+  setSttContext(sessionId: string, purpose: SttPurpose, qid?: string): void {
+    this.sessionId = sessionId;
+    this.sttPurpose = purpose;
+    this.sttQid = qid;
+  }
+
+  setRxContext(rx: RxVersion): void {
+    this.activeRxVersion = rx.version || 1;
+    this.itemIdxMap.clear();
+    rx.items.forEach((item, index) => {
+      this.itemIdxMap.set(item.id, item.idx ?? index);
+    });
   }
 
   setMode(mode: SpeechEngineMode): void {
     this.mode = mode;
     if (mode === "worker" && !this.workerBaseUrl) {
-      this.workerBaseUrl = DEFAULT_DOCTOR_SYNC_URL;
+      this.workerBaseUrl = resolveApiBaseUrl();
+      this.apiClient = new VaniApiClient({
+        baseUrl: this.workerBaseUrl,
+        patientToken: this.patientToken || undefined,
+      });
     }
   }
 
@@ -135,16 +475,16 @@ export class SpeechService {
   setLiveSync(enabled: boolean): void {
     this.liveSync = enabled;
     if (enabled && !this.workerBaseUrl) {
-      this.workerBaseUrl = DEFAULT_DOCTOR_SYNC_URL;
+      this.workerBaseUrl = resolveApiBaseUrl();
+      this.apiClient = new VaniApiClient({
+        baseUrl: this.workerBaseUrl,
+        patientToken: this.patientToken || undefined,
+      });
     }
   }
 
   isLiveSyncEnabled(): boolean {
     return this.liveSync;
-  }
-
-  private getApiBaseUrl(): string {
-    return this.workerBaseUrl || DEFAULT_DOCTOR_SYNC_URL;
   }
 
   private isApiSyncActive(): boolean {
@@ -187,44 +527,11 @@ export class SpeechService {
       return false;
     }
 
-    // Worker mode: pre-synthesized cached Marathi audio via GET /api/tts?h=<hash>
-    if (this.mode === "worker" && opts?.hash) {
-      try {
-        const res = await fetch(
-          `${this.workerBaseUrl}/api/tts?h=${encodeURIComponent(opts.hash)}`
-        );
-        if (res.ok) {
-          const blob = await res.blob();
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          this.currentAudio = audio;
-          opts?.onStart?.();
-          await new Promise<void>((resolve) => {
-            audio.onended = () => {
-              URL.revokeObjectURL(url);
-              resolve();
-            };
-            audio.onerror = () => {
-              URL.revokeObjectURL(url);
-              resolve();
-            };
-            audio.play().catch(() => {
-              URL.revokeObjectURL(url);
-              resolve();
-            });
-          });
-          this.currentAudio = null;
-          opts?.onEnd?.();
-          return true;
-        }
-      } catch {
-        // Fall through to browser speechSynthesis
-      }
-    }
-
+    // TTS_ENABLED=false in backend mode: never call /v1/tts; use browser speechSynthesis fallback only.
     if (
       typeof window === "undefined" ||
-      !("speechSynthesis" in window)
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
     ) {
       opts?.onStart?.();
       opts?.onEnd?.();
@@ -263,7 +570,6 @@ export class SpeechService {
         utter.onend = () => finish(true);
         utter.onerror = () => finish(false);
 
-        // Safety fallback timer in case Android Chrome blocks autoplay silently
         const fallbackMs = Math.max(2200, text.length * 95);
         window.setTimeout(() => finish(true), fallbackMs);
 
@@ -277,10 +583,6 @@ export class SpeechService {
   }
 
   stopSpeaking(): void {
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio = null;
-    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -341,7 +643,6 @@ export class SpeechService {
       rec.onstart = () => {
         callbacks.onStart?.();
         this.startMockLevelMeter(callbacks);
-        // Initial silence guard if patient does not speak at all
         this.resetSilenceTimer(INITIAL_NO_SPEECH_MS);
       };
 
@@ -421,11 +722,19 @@ export class SpeechService {
       return;
     }
 
-    if (this.mode === "worker" && this.mediaRecorder) {
-      try {
-        this.mediaRecorder.stop();
-      } catch {
-        this.isListening = false;
+    if (this.mode === "worker") {
+      if (this.wavSession) {
+        const session = this.wavSession;
+        this.wavSession = null;
+        void session.stop();
+        return;
+      }
+      if (this.mediaRecorder) {
+        try {
+          this.mediaRecorder.stop();
+        } catch {
+          this.isListening = false;
+        }
       }
       return;
     }
@@ -452,14 +761,23 @@ export class SpeechService {
       return;
     }
 
-    if (this.mode === "worker" && this.mediaRecorder) {
-      try {
-        this.mediaRecorder.stop();
-      } catch {
-        // ignore
+    if (this.mode === "worker") {
+      if (this.wavSession) {
+        const session = this.wavSession;
+        this.wavSession = null;
+        session.cancel();
+        this.activeCallbacks?.onCancel?.();
+        return;
       }
-      this.purgeAudioChunks();
-      this.activeCallbacks?.onCancel?.();
+      if (this.mediaRecorder) {
+        try {
+          this.mediaRecorder.stop();
+        } catch {
+          // ignore
+        }
+        this.purgeAudioChunks();
+        this.activeCallbacks?.onCancel?.();
+      }
       return;
     }
 
@@ -479,6 +797,64 @@ export class SpeechService {
       this.isListening = false;
       callbacks.onError("unavailable");
       return;
+    }
+
+    // MU-9 primary: direct 16 kHz PCM16 mono WAV capture + silence trimming via @vani/api-client
+    try {
+      const session = await startWavCapture({
+        maxDurationMs: MAX_LISTEN_MS,
+        silenceDurationMs: SILENCE_AUTO_STOP_MS,
+        onLevel: (rms) => {
+          callbacks.onLevel?.(Math.min(1, Math.max(0.08, rms * 8)));
+        },
+      });
+      this.wavSession = session;
+      callbacks.onStart?.();
+
+      void session.finished
+        .then(async (result) => {
+          this.clearTimers();
+          this.isListening = false;
+          if (this.wavSession === session) {
+            this.wavSession = null;
+          }
+          if (this.isCancelled || result.stopReason === "aborted") {
+            callbacks.onCancel?.();
+            return;
+          }
+          if (result.durationSec <= 0.05) {
+            callbacks.onError("timeout");
+            return;
+          }
+          try {
+            const transcript = await this.sendWorkerStt(result.blob);
+            if (transcript) {
+              callbacks.onResult(transcript);
+            } else {
+              callbacks.onError("timeout");
+            }
+          } catch {
+            callbacks.onError("network");
+          }
+        })
+        .catch(() => {
+          this.clearTimers();
+          this.isListening = false;
+          callbacks.onError("network");
+        });
+      return;
+    } catch (err) {
+      if (err instanceof PermissionDeniedAudioError) {
+        this.isListening = false;
+        callbacks.onError("permission_denied");
+        return;
+      }
+      if (err instanceof NoMicrophoneError && typeof MediaRecorder === "undefined") {
+        this.isListening = false;
+        callbacks.onError("unavailable");
+        return;
+      }
+      // Fall through to MediaRecorder + encodeWav16k fallback if Web Audio capture nodes unavailable
     }
 
     try {
@@ -504,7 +880,8 @@ export class SpeechService {
           return;
         }
 
-        const blob = new Blob(this.audioChunks, { type: "audio/webm" });
+        const mimeType = recorder.mimeType || "audio/webm";
+        const blob = new Blob(this.audioChunks, { type: mimeType });
         this.purgeAudioChunks();
         try {
           const transcript = await this.sendWorkerStt(blob);
@@ -570,51 +947,192 @@ export class SpeechService {
     }
   }
 
-  // Worker & Live Doctor Sync API client adapters
   async postConsent(sessionId: string, consentVersion: string): Promise<void> {
     if (!this.isApiSyncActive()) return;
     try {
-      await fetch(`${this.getApiBaseUrl()}/api/consent`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          consentVersion,
-          consentedAt: new Date().toISOString(),
-        }),
+      await this.apiClient.submitConsent(sessionId, {
+        accepted: true,
+        consentVersion,
+        disclosedProviders: DISCLOSED_PROVIDERS,
       });
     } catch {
       // Ignore network errors in offline/standalone mode
     }
   }
 
-  async sendWorkerStt(audioBlob: Blob): Promise<string> {
-    const base64 = await blobToBase64(audioBlob);
-    const res = await fetch(`${this.getApiBaseUrl()}/api/stt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        lang: LANG_TO_BCP47[this.language],
-        audioBase64: base64,
-      }),
+  async getTemplates(lang: Language): Promise<TemplateLibrary> {
+    const langCode = toLangCode(lang);
+    if (!this.isApiSyncActive()) {
+      return getTemplateLibrary(langCode);
+    }
+    try {
+      return await this.apiClient.getTemplates(langCode);
+    } catch {
+      return getTemplateLibrary(langCode);
+    }
+  }
+
+  async sendWorkerStt(
+    audioBlob: Blob,
+    opts?: { sessionId?: string; purpose?: SttPurpose; qid?: string }
+  ): Promise<string> {
+    const targetSessionId = opts?.sessionId || this.sessionId;
+    const purpose = opts?.purpose ?? this.sttPurpose;
+    const qid = opts?.qid ?? this.sttQid;
+
+    let wavBlob = audioBlob;
+    if (audioBlob.type !== "audio/wav") {
+      wavBlob = await encodeWav16k(audioBlob);
+    }
+
+    const res = await this.apiClient.streamStt(targetSessionId, wavBlob, {
+      purpose,
+      ...(qid ? { qid } : {}),
     });
-    if (!res.ok) throw new Error("STT failed");
-    const data = (await res.json()) as { transcript?: string };
-    return data.transcript?.trim() ?? "";
+    return (res.normalizedText ?? res.text).trim();
+  }
+
+  async refineIntake(
+    sessionId: string,
+    input: {
+      transcript: string;
+      followupAnswers?: Record<string, string>;
+      lang: Language;
+      usedTapFallback?: boolean;
+      fixtureId?: string;
+      priorRetries?: number;
+    }
+  ): Promise<IntakeRefineResponse> {
+    if (!this.isApiSyncActive()) {
+      return buildLocalRefineFallback(sessionId, input);
+    }
+    try {
+      return await this.apiClient.intakeRefine(sessionId, {
+        transcript: input.transcript.trim() || "तक्रार नोंदवली",
+        followupAnswers: input.followupAnswers ?? {},
+        languageHint: toShortLang(input.lang),
+        usedTapFallback: Boolean(input.usedTapFallback),
+        ...(input.fixtureId ? { fixtureId: input.fixtureId } : {}),
+      });
+    } catch {
+      return buildLocalRefineFallback(sessionId, input);
+    }
+  }
+
+  async confirmIntake(
+    sessionId: string,
+    input: {
+      rev: number;
+      decision: ConfirmDecision;
+      edits?: IntakeEditAction[];
+      localDraft?: IntakeFunnelDraft;
+      lang: Language;
+    }
+  ): Promise<IntakeConfirmResponse> {
+    const edits = input.edits ?? [];
+    if (this.isApiSyncActive()) {
+      try {
+        return await this.apiClient.intakeConfirm(sessionId, {
+          rev: input.rev,
+          decision: input.decision,
+          edits,
+        });
+      } catch (err) {
+        if (isVaniApiError(err) && err.code === "INTAKE_STALE") {
+          const latest = await this.getIntake(sessionId);
+          if (latest && latest.rev !== input.rev) {
+            return await this.apiClient.intakeConfirm(sessionId, {
+              rev: latest.rev,
+              decision: input.decision,
+              edits,
+            });
+          }
+        }
+        // Fall through to deterministic local fallback if offline/unreachable
+      }
+    }
+
+    const draft = input.localDraft;
+    if (input.decision === "reject") {
+      const priorRetries = draft?.retries ?? 0;
+      if (priorRetries >= MAX_INTAKE_RETRIES) {
+        return {
+          sessionId,
+          state: "delivered",
+          rev: input.rev + 1,
+          retries: priorRetries,
+          cleanMr: draft?.cleanMr ?? "",
+          translateStatus: "pending",
+          brief: null,
+        };
+      }
+      return {
+        sessionId,
+        state: "rejected",
+        rev: input.rev + 1,
+        retries: priorRetries + 1,
+        cleanMr: draft?.cleanMr ?? "",
+        translateStatus: "pending",
+        brief: null,
+      };
+    }
+
+    const edited =
+      draft && edits.length > 0
+        ? applyChipEdits(draft.fields, draft.chips, edits, toShortLang(input.lang))
+        : null;
+
+    return {
+      sessionId,
+      state: "delivered",
+      rev: input.rev + 1,
+      retries: draft?.retries ?? 0,
+      cleanMr: edited?.cleanMr ?? draft?.cleanMr ?? "",
+      translateStatus: "pending",
+      brief: null,
+    };
+  }
+
+  async getIntake(sessionId: string): Promise<GetIntakeResponse | null> {
+    if (!this.isApiSyncActive()) return null;
+    try {
+      return await this.apiClient.getIntake(sessionId);
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchLatestRx(sessionId: string): Promise<RxVersion | null> {
+    if (!this.isApiSyncActive()) return null;
+    try {
+      const pv = await this.apiClient.getLatestRx(sessionId);
+      const rx = mapPrescriptionVersionToRx(pv);
+      this.setRxContext(rx);
+      cacheCarePlanOffline(sessionId, rx);
+      return rx;
+    } catch {
+      return null;
+    }
   }
 
   async fetchSessionSnapshot(
     sessionId: string
-  ): Promise<{ ok: boolean; rx?: RxVersion }> {
+  ): Promise<{ ok: boolean; rx?: RxVersion; snapshot?: SessionSnapshot }> {
+    if (!this.isApiSyncActive()) {
+      return { ok: false };
+    }
     try {
-      const res = await fetch(
-        `${this.getApiBaseUrl()}/api/sessions/${encodeURIComponent(sessionId)}`
-      );
-      if (!res.ok) {
-        return { ok: false };
+      const snapshot = await this.apiClient.getSession(sessionId);
+      let rx: RxVersion | undefined;
+      if (snapshot.latestRx && snapshot.latestRx.items.length > 0) {
+        rx = mapPrescriptionVersionToRx(snapshot.latestRx);
+        this.setRxContext(rx);
+        cacheCarePlanOffline(sessionId, rx);
+      } else if (snapshot.status === "locked") {
+        const latest = await this.fetchLatestRx(sessionId);
+        if (latest) rx = latest;
       }
-      const data = (await res.json()) as { rx?: RxVersion };
-      return { ok: true, rx: data.rx };
+      return { ok: true, rx, snapshot };
     } catch {
       return { ok: false };
     }
@@ -622,11 +1140,25 @@ export class SpeechService {
 
   async postIntake(sessionId: string, intake: IntakeData): Promise<void> {
     if (!this.isApiSyncActive()) return;
+    const transcript =
+      intake.cleanMr?.trim() ||
+      [intake.chiefTranscript, intake.q1Transcript, intake.q2Transcript]
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .join(" | ") ||
+      intake.chiefSymptoms.join(", ") ||
+      "Tap fallback intake";
+
     try {
-      await fetch(`${this.getApiBaseUrl()}/api/intake`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, intake }),
+      await this.apiClient.submitIntake(sessionId, {
+        transcript,
+        answers: {
+          duration: intake.durationLabel ?? null,
+          fever: intake.fever ?? "unknown",
+          allergy: intake.allergy ?? null,
+          currentMeds: intake.currentMeds ?? null,
+        },
+        usedTapFallback: Boolean(intake.usedTapFallback),
       });
     } catch {
       // Ignore network errors in offline/standalone mode
@@ -636,34 +1168,37 @@ export class SpeechService {
   async postTeachback(
     sessionId: string,
     payload: TeachbackResult | PostTeachbackPayload
-  ): Promise<void> {
-    if (!this.isApiSyncActive()) return;
-    const body =
-      "rxId" in payload
-        ? { sessionId, result: payload, language: this.language }
-        : {
-            sessionId,
-            language: payload.language ?? this.language,
-            ...payload,
-          };
+  ): Promise<SchemaTeachbackResult | null> {
+    if (!this.isApiSyncActive()) return null;
+    if (!("rxId" in payload)) {
+      return null;
+    }
+    const itemIdx = this.itemIdxMap.get(payload.rxId) ?? 0;
     try {
-      await fetch(`${this.getApiBaseUrl()}/api/teachback`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      return await this.apiClient.submitTeachback(sessionId, {
+        version: this.activeRxVersion,
+        itemIdx,
+        lang: LANG_TO_BCP47[this.language],
+        ...(payload.lastAnswer
+          ? {
+              answerSlots: payload.lastAnswer.slots,
+              answerFood: payload.lastAnswer.food,
+            }
+          : {}),
+        ...(payload.lastTranscript
+          ? { transcript: payload.lastTranscript }
+          : {}),
       });
     } catch {
-      // Ignore network errors in offline/standalone mode
+      return null;
     }
   }
 
   async deleteSession(sessionId: string): Promise<void> {
+    clearOfflineCarePlan(sessionId);
     if (!this.isApiSyncActive()) return;
     try {
-      await fetch(
-        `${this.getApiBaseUrl()}/api/sessions/${encodeURIComponent(sessionId)}`,
-        { method: "DELETE" }
-      );
+      await this.apiClient.deleteSession(sessionId);
     } catch {
       // Ignore network errors in offline/standalone mode
     }
@@ -671,67 +1206,119 @@ export class SpeechService {
 
   subscribeSessionUpdates(
     sessionId: string,
-    onRxLocked: (rx: RxVersion) => void,
+    onRxLockedOrHandlers: ((rx: RxVersion) => void) | SessionUpdateHandlers,
     onStatusChange?: (connected: boolean) => void
   ): () => void {
+    const handlers: SessionUpdateHandlers =
+      typeof onRxLockedOrHandlers === "function"
+        ? { onRxLocked: onRxLockedOrHandlers, onStatusChange }
+        : onRxLockedOrHandlers;
+
     if (!this.isApiSyncActive()) {
       return () => {};
     }
 
     let closed = false;
-    const baseUrl = this.getApiBaseUrl();
+    const handleLockedPv = (pv: PrescriptionVersion) => {
+      if (closed || !Array.isArray(pv.items) || pv.items.length === 0) return;
+      const rx = mapPrescriptionVersionToRx(pv);
+      this.setRxContext(rx);
+      cacheCarePlanOffline(sessionId, rx);
+      handlers.onStatusChange?.(true);
+      handlers.onRxLocked(rx);
+    };
 
-    const pollSession = async () => {
-      if (closed) return;
-      try {
-        const res = await fetch(
-          `${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}`
-        );
-        if (!res.ok) return;
-        onStatusChange?.(true);
-        const data = (await res.json()) as { rx?: RxVersion };
-        if (
-          !closed &&
-          data.rx &&
-          Array.isArray(data.rx.items) &&
-          data.rx.items.length > 0
-        ) {
-          onRxLocked(data.rx);
-        }
-      } catch {
-        // Silently ignore connection errors when offline
-        onStatusChange?.(false);
+    const handleWsEvent = (evt: WsEvent) => {
+      switch (evt.event) {
+        case "rx.locked":
+          handleLockedPv(evt.payload);
+          break;
+        case "session.state":
+          handlers.onSnapshot?.(evt.payload);
+          if (evt.payload.latestRx) {
+            handleLockedPv(evt.payload.latestRx);
+          }
+          if (evt.payload.brief) {
+            handlers.onIntakeBrief?.(evt.payload.brief);
+          }
+          if (evt.payload.status === "closed") {
+            handlers.onSessionClosed?.("closed");
+          }
+          break;
+        case "intake.state":
+          handlers.onIntakeState?.(evt.payload);
+          break;
+        case "intake.brief":
+          handlers.onIntakeBrief?.(evt.payload);
+          break;
+        case "intake.translation_ready":
+          handlers.onTranslationReady?.(evt.payload);
+          break;
+        case "teachback.result":
+          handlers.onTeachbackResult?.(evt.payload);
+          break;
+        case "session.closed":
+          handlers.onSessionClosed?.(evt.payload.reason);
+          break;
       }
     };
 
-    void pollSession();
-    const pollTimer = window.setInterval(() => {
-      void pollSession();
-    }, SESSION_POLL_INTERVAL_MS);
+    const socket = new VaniSessionSocket(sessionId, "patient", {
+      client: this.apiClient,
+      token: this.patientToken || undefined,
+      pollIntervalMs: SESSION_POLL_INTERVAL_MS,
+      webSocketFactory: createPatientWebSocketFactory(),
+      onEvent: (evt) => {
+        if (closed) return;
+        handlers.onStatusChange?.(true);
+        handleWsEvent(evt);
+      },
+      onSnapshot: (snapshot) => {
+        if (closed) return;
+        handlers.onStatusChange?.(true);
+        handlers.onSnapshot?.(snapshot);
+        if (snapshot.brief) {
+          handlers.onIntakeBrief?.(snapshot.brief);
+        }
+        if (snapshot.latestRx && snapshot.latestRx.items.length > 0) {
+          handleLockedPv(snapshot.latestRx);
+        } else if (snapshot.status === "locked") {
+          void this.fetchLatestRx(sessionId).then((rx) => {
+            if (!closed && rx && rx.items.length > 0) {
+              handlers.onRxLocked(rx);
+            }
+          });
+        } else if (snapshot.status === "closed") {
+          handlers.onSessionClosed?.("closed");
+        }
+      },
+      onStatusChange: (status) => {
+        if (closed) return;
+        if (status === "connected") {
+          handlers.onStatusChange?.(true);
+        } else if (status === "error") {
+          handlers.onStatusChange?.(false);
+        }
+      },
+      onError: () => {
+        if (!closed) {
+          handlers.onStatusChange?.(false);
+        }
+      },
+    });
+
+    socket.connect();
 
     return () => {
       closed = true;
-      window.clearInterval(pollTimer);
+      socket.disconnect();
     };
   }
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = String(reader.result || "");
-      const commaIdx = result.indexOf(",");
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-const initialLiveSync = detectLiveSyncFromUrl();
+const initialConfig = resolveBackendConfig();
 export const speechService = new SpeechService(
   "browser",
-  initialLiveSync ? DEFAULT_DOCTOR_SYNC_URL : "",
-  initialLiveSync
+  initialConfig.apiBaseUrl,
+  initialConfig.backendEnabled
 );

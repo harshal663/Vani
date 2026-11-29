@@ -1,9 +1,10 @@
+// purpose: Start local Vani API Worker, doctor Next.js console, and patient Next.js PWA together.
 import { spawn } from "node:child_process";
 
-const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 
-function startApp(label, appDir) {
-  const child = spawn(npmCmd, ["--prefix", appDir, "run", "dev"], {
+function startApp(label, args) {
+  const child = spawn(pnpmCmd, args, {
     stdio: ["inherit", "pipe", "pipe"],
     env: process.env,
   });
@@ -23,28 +24,27 @@ function startApp(label, appDir) {
   return child;
 }
 
-const doctor = startApp("doctor :3000", "apps/doctor");
-const patient = startApp("patient :5173", "apps/patient");
+const processes = [
+  startApp("api :8787", ["--filter", "@vani/api", "dev"]),
+  startApp("doctor :3000", ["--filter", "@vani/doctor", "dev"]),
+  startApp("patient :5173", ["--filter", "@vani/patient", "dev"]),
+];
 
 function shutdown(signal) {
-  doctor.kill(signal);
-  patient.kill(signal);
+  for (const child of processes) child.kill(signal);
   process.exit(0);
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-doctor.on("exit", (code) => {
-  if (code && code !== 0) {
-    patient.kill("SIGTERM");
-    process.exit(code);
-  }
-});
-
-patient.on("exit", (code) => {
-  if (code && code !== 0) {
-    doctor.kill("SIGTERM");
-    process.exit(code);
-  }
-});
+for (const child of processes) {
+  child.on("exit", (code) => {
+    if (code && code !== 0) {
+      for (const peer of processes) {
+        if (peer !== child) peer.kill("SIGTERM");
+      }
+      process.exit(code);
+    }
+  });
+}

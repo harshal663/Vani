@@ -1,20 +1,14 @@
+// purpose: Medicine card rendering deterministic @vani/templates sentences, SunMoonStrip, and WhatsApp share URLs.
 import { Calendar, Pause, Volume2 } from "lucide-react";
+import { composePrescriptionSentence, composeTeachbackQuestion } from "@vani/templates";
 import type { DoseSlot, FoodRelation, MedForm, RxItem, RxVersion } from "../types/vani.ts";
-import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
+import { TRANSLATIONS, toLangCode, type Language } from "../lib/i18n.ts";
 import {
-  buildMedicineInstructionMr,
-  buildTeachbackQuestionMr,
   buildWhatsAppShareUrl,
   normalizeSlots,
   toMarathiDigits,
 } from "../lib/marathiTemplates.ts";
 import { SunMoonStrip } from "./SunMoonStrip.tsx";
-
-const FORM_LABELS_BY_LANG: Record<Language, Record<MedForm, string>> = {
-  mr: { tablet: "गोळी", capsule: "कॅप्सूल", syrup: "औषध" },
-  hi: { tablet: "गोली", capsule: "कैप्सूल", syrup: "दवाई" },
-  en: { tablet: "tablet", capsule: "capsule", syrup: "syrup" },
-};
 
 export function formatDigits(value: number | string, lang: Language): string {
   return lang === "mr" ? toMarathiDigits(value) : String(value);
@@ -32,32 +26,27 @@ export function formatSlotsText(slots: DoseSlot[], lang: Language): string {
 }
 
 export function formatMedicineInstruction(item: RxItem, lang: Language): string {
-  if (lang === "mr") {
-    return buildMedicineInstructionMr(item);
+  if (lang === "mr" && item.marathiText && item.marathiText.trim().length > 0) {
+    return item.marathiText;
   }
-  const drugName = `${item.drug} ${item.strength}`.trim();
-  const form = FORM_LABELS_BY_LANG[lang][item.form];
-  const timing = formatSlotsText(item.slots, lang);
-  const food = TRANSLATIONS[lang].carePlan.foodLabels[item.food];
-
-  if (lang === "hi") {
-    const prnPart = item.prn ? " ज़रूरत पड़ने पर।" : "";
-    return `${drugName} यह ${form} ${timing} ${food} लें। ${item.days} दिन लेनी है।${prnPart}`;
-  }
-
-  const prnPart = item.prn ? " As needed." : "";
-  return `Take ${drugName} ${form} (${timing}), ${food.toLowerCase()}, for ${item.days} days.${prnPart}`;
+  return composePrescriptionSentence(
+    {
+      drugName: `${item.drug} ${item.strength}`.trim(),
+      form: item.rawForm ?? item.form,
+      slots: item.slots,
+      food: item.food,
+      days: item.daysNullable !== undefined ? item.daysNullable : item.days,
+      prn: item.prn,
+    },
+    toLangCode(lang)
+  );
 }
 
 export function formatTeachbackQuestion(item: RxItem, lang: Language): string {
-  if (lang === "mr") {
-    return buildTeachbackQuestionMr(item);
-  }
-  const form = FORM_LABELS_BY_LANG[lang][item.form];
-  if (lang === "hi") {
-    return `यह ${form} आप कब लेंगे? सुबह, दोपहर या रात? और खाने से पहले या खाने के बाद?`;
-  }
-  return `When will you take this ${form}? Morning, afternoon, or night — and before or after food?`;
+  return composeTeachbackQuestion(
+    { form: item.rawForm ?? item.form },
+    toLangCode(lang)
+  );
 }
 
 export function buildLocalizedWhatsAppShareUrl(
@@ -207,6 +196,7 @@ export function MedicineCard({
   return (
     <article
       className={`rx-card${isSpeaking ? " is-speaking" : ""}`}
+      data-testid="medicine-plan-card"
       style={{ display: "flex", flexDirection: "column", gap: "16px" }}
     >
       {/* Header */}
@@ -274,7 +264,7 @@ export function MedicineCard({
       </div>
 
       {/* Sun / Afternoon / Moon Strip */}
-      <SunMoonStrip activeSlots={item.slots} />
+      <SunMoonStrip activeSlots={item.slots} lang={lang} />
 
       {/* Food & Duration Row */}
       <div

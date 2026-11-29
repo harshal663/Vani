@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@vani/schema": ["../schema/src/index.ts"],
+      "zod": ["../schema/node_modules/zod"]
+    }
+  },
+  "include": ["src/**/*.ts", "data/**/*.json"]
+}

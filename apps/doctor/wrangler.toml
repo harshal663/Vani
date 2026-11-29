@@ -1,0 +1,9 @@
+# purpose: Wrangler configuration for @vani/doctor OpenNext Cloudflare preview and deploy.
+name = "vani-doctor"
+main = ".open-next/worker.js"
+compatibility_date = "2025-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"

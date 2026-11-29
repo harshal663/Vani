@@ -7,9 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview"
   },
   "dependencies": {
+    "@vani/api-client": "workspace:*",
+    "@vani/funnel": "workspace:*",
+    "@vani/parser": "workspace:*",
+    "@vani/schema": "workspace:*",
     "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
     "next": "^15.3.0",

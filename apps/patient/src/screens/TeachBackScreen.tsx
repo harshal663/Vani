@@ -1,3 +1,4 @@
+// purpose: Patient teach-back verification quiz supporting tap and voice in mr/hi/en with 2-strike escalation.
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -10,6 +11,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { scoreTeachbackAnswer } from "@vani/templates";
 import type {
   DoseSlot,
   FoodRelation,
@@ -20,16 +22,11 @@ import type {
   TeachbackResult,
   VoiceState,
 } from "../types/vani.ts";
-import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
+import { TRANSLATIONS, toLangCode, type Language } from "../lib/i18n.ts";
 import {
   downloadPrescriptionICS,
   type IcsMedicineInput,
 } from "../lib/icsGenerator.ts";
-import {
-  evaluateTeachback,
-  normalizeSlots,
-  parseTeachbackTranscript,
-} from "../lib/marathiTemplates.ts";
 import { resolveTeachbackAttempt } from "../lib/teachbackState.ts";
 import {
   MedFormIcon,
@@ -86,56 +83,6 @@ interface TeachBackScreenProps {
 }
 
 const FOOD_OPTIONS: FoodRelation[] = ["after", "before", "empty", "with"];
-
-const HI_MORNING = ["सुबह", "सवेरे", "नाश्ते"];
-const HI_AFTERNOON = ["दोपहर"];
-const HI_NIGHT = ["रात", "सोते समय", "शाम"];
-const HI_TWICE = ["दो बार", "सुबह शाम"];
-const HI_THRICE = ["तीन बार", "तीनों समय"];
-const HI_EMPTY = ["खाली पेट"];
-const HI_AFTER = ["खाने के बाद", "भोजन के बाद"];
-const HI_BEFORE = ["खाने से पहले", "भोजन से पहले"];
-const HI_WITH = ["खाने के साथ", "भोजन के साथ"];
-
-function parseLocalizedTeachback(rawText: string, lang: Language): TeachbackAnswer {
-  const base = parseTeachbackTranscript(rawText);
-  if (lang !== "hi") {
-    return base;
-  }
-
-  const normalized = rawText.trim().toLowerCase().replace(/[.,!?।]/g, " ");
-  const slots = new Set<DoseSlot>(base.slots);
-
-  if (HI_THRICE.some((kw) => normalized.includes(kw))) {
-    slots.add("M");
-    slots.add("A");
-    slots.add("N");
-  } else {
-    if (HI_TWICE.some((kw) => normalized.includes(kw))) {
-      slots.add("M");
-      slots.add("N");
-    }
-    if (HI_MORNING.some((kw) => normalized.includes(kw))) slots.add("M");
-    if (HI_AFTERNOON.some((kw) => normalized.includes(kw))) slots.add("A");
-    if (HI_NIGHT.some((kw) => normalized.includes(kw))) slots.add("N");
-  }
-
-  let food: FoodRelation | null = base.food;
-  if (HI_EMPTY.some((kw) => normalized.includes(kw))) {
-    food = "empty";
-  } else if (HI_AFTER.some((kw) => normalized.includes(kw))) {
-    food = "after";
-  } else if (HI_BEFORE.some((kw) => normalized.includes(kw))) {
-    food = "before";
-  } else if (HI_WITH.some((kw) => normalized.includes(kw))) {
-    food = "with";
-  }
-
-  return {
-    slots: normalizeSlots(Array.from(slots)),
-    food,
-  };
-}
 
 function buildDailyScheduleLines(items: RxItem[], lang: Language): string[] {
   const slotDefs: Array<{ key: DoseSlot; time: string }> = [
@@ -307,9 +254,22 @@ export function TeachBackScreen({
     rawTranscript?: string
   ) => {
     if (!currentItem) return;
-    const isCorrect = evaluateTeachback(currentItem, answer);
+    const scored = scoreTeachbackAnswer({
+      expectedSlots: currentItem.slots,
+      expectedFood: currentItem.food,
+      answerSlots: rawTranscript ? undefined : answer.slots,
+      answerFood: rawTranscript ? undefined : answer.food,
+      transcript: rawTranscript ?? null,
+      attempt: attempts + 1,
+      lang: toLangCode(lang),
+    });
+
+    const resolvedAnswer: TeachbackAnswer = rawTranscript
+      ? { slots: scored.resolvedSlots, food: scored.resolvedFood }
+      : answer;
+
     const transition = resolveTeachbackAttempt({
-      isCorrect,
+      isCorrect: scored.pass,
       priorAttempts: attempts,
       medIndex,
       totalMedicines: rx.items.length,
@@ -329,7 +289,7 @@ export function TeachBackScreen({
         attempts: nextAttempts,
         outcome: transition.outcome,
         lastTranscript: rawTranscript,
-        lastAnswer: answer,
+        lastAnswer: resolvedAnswer,
       };
       onRecordResult(passResult);
 
@@ -355,7 +315,7 @@ export function TeachBackScreen({
         attempts: nextAttempts,
         outcome: transition.outcome,
         lastTranscript: rawTranscript,
-        lastAnswer: answer,
+        lastAnswer: resolvedAnswer,
       });
 
       const simplifiedInstruction = formatMedicineInstruction(currentItem, lang);
@@ -367,8 +327,8 @@ export function TeachBackScreen({
 
     // 2nd Incorrect Answer for the same medicine -> immediately exit quiz loop & show EscalationCard
     const tapSummary =
-      answer.slots.length > 0 && answer.food
-        ? `${formatSlotsText(answer.slots, lang)} · ${cpT.foodLabels[answer.food]}`
+      resolvedAnswer.slots.length > 0 && resolvedAnswer.food
+        ? `${formatSlotsText(resolvedAnswer.slots, lang)} · ${cpT.foodLabels[resolvedAnswer.food]}`
         : undefined;
     const missedItem: MissedMedicineItem = {
       medicineName: medLabel,
@@ -382,7 +342,7 @@ export function TeachBackScreen({
       attempts: nextAttempts,
       outcome: transition.outcome,
       lastTranscript: rawTranscript,
-      lastAnswer: answer,
+      lastAnswer: resolvedAnswer,
     };
 
     onRecordResult(flaggedResult);
@@ -403,9 +363,8 @@ export function TeachBackScreen({
   const handleConfirmSpoken = () => {
     const text = (capturedTranscript ?? "").trim();
     if (!text) return;
-    const parsed = parseLocalizedTeachback(text, lang);
     onRetryTranscript();
-    void evaluateAnswer(parsed, text);
+    void evaluateAnswer({ slots: [], food: null }, text);
   };
 
   const handleSubmitTap = () => {
@@ -429,7 +388,7 @@ export function TeachBackScreen({
   if (escalatedMissed) {
     return (
       <>
-        <main className="main-stage">
+        <main className="main-stage" data-testid="teachback-escalation-screen">
           <EscalationCard
             missedMedicines={escalatedMissed}
             badgeLabel={escT.badgeLabel}
@@ -476,7 +435,7 @@ export function TeachBackScreen({
 
     return (
       <>
-        <main className="main-stage">
+        <main className="main-stage" data-testid="teachback-summary-screen">
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             <h1 className="prompt-marathi">{tbT.summaryTitle}</h1>
             <p className="body-mr">{tbT.summaryPassedBody}</p>
@@ -566,7 +525,7 @@ export function TeachBackScreen({
 
   return (
     <>
-      <main className="main-stage">
+      <main className="main-stage" data-testid="teachback-screen">
         <div
           style={{
             display: "flex",
@@ -665,7 +624,7 @@ export function TeachBackScreen({
                 gap: "10px",
               }}
             >
-              <SunMoonStrip activeSlots={currentItem.slots} />
+              <SunMoonStrip activeSlots={currentItem.slots} lang={lang} />
               <p className="body-mr" style={{ fontWeight: 600 }}>
                 {formatMedicineInstruction(currentItem, lang)}
               </p>
@@ -684,7 +643,11 @@ export function TeachBackScreen({
 
         {/* Outcome Banners */}
         {phase === "pass" && (
-          <div className="semantic-box semantic-success" role="status">
+          <div
+            className="semantic-box semantic-success"
+            role="status"
+            data-testid="teachback-pass-banner"
+          >
             <div className="semantic-header">
               <CheckCircle2 size={24} strokeWidth={2.4} aria-hidden="true" />
               <span>{tbT.passTitle}</span>
@@ -696,7 +659,11 @@ export function TeachBackScreen({
         )}
 
         {phase === "retry_once" && (
-          <div className="semantic-box semantic-warning" role="status">
+          <div
+            className="semantic-box semantic-warning"
+            role="status"
+            data-testid="teachback-retry-banner"
+          >
             <div className="semantic-header">
               <RefreshCw size={22} strokeWidth={2.2} aria-hidden="true" />
               <span>{tbT.retryTitle}</span>
@@ -720,6 +687,7 @@ export function TeachBackScreen({
             <TranscriptConfirmCard
               transcript={capturedTranscript}
               label={t.intake.confirmTitle}
+              lang={lang}
               onReplay={() => void onSpeakAsync(capturedTranscript)}
               onRetry={onRetryTranscript}
               onConfirm={handleConfirmSpoken}
@@ -730,6 +698,7 @@ export function TeachBackScreen({
         {!isFinishedThisMed && tapModeOpen && (
           <section
             className="paper-card"
+            data-testid="teachback-tap-card"
             aria-label={labels.tapHeading}
             style={{ display: "flex", flexDirection: "column", gap: "16px" }}
           >
@@ -740,6 +709,7 @@ export function TeachBackScreen({
 
             <SunMoonStrip
               activeSlots={tapSlots}
+              lang={lang}
               interactive
               onToggleSlot={toggleTapSlot}
             />
@@ -751,6 +721,7 @@ export function TeachBackScreen({
                   <button
                     key={food}
                     type="button"
+                    data-testid={`teachback-food-${food}`}
                     className={`choice-chip${selected ? " is-selected" : ""}`}
                     aria-pressed={selected}
                     onClick={() => setTapFood(food)}
@@ -764,6 +735,7 @@ export function TeachBackScreen({
             <button
               type="button"
               className="btn btn-primary btn-full"
+              data-testid="teachback-submit-btn"
               disabled={tapSlots.length === 0 || !tapFood}
               onClick={handleSubmitTap}
             >
@@ -779,6 +751,7 @@ export function TeachBackScreen({
           <button
             type="button"
             className="btn btn-primary btn-full"
+            data-testid="teachback-next-btn"
             onClick={handleNextMedicine}
           >
             <span>{hasMoreMeds ? tbT.nextMedBtn : tbT.finishBtn}</span>
@@ -804,6 +777,7 @@ export function TeachBackScreen({
               <button
                 type="button"
                 className="btn btn-ghost btn-sm-pill"
+                data-testid="teachback-tap-toggle"
                 onClick={() => setTapModeOpen((v) => !v)}
               >
                 {tapModeOpen ? labels.tapBtnClose : labels.tapBtnOpen}

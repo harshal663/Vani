@@ -1,0 +1,209 @@
+{
+  "intake": [
+    {
+      "id": "intake_fever",
+      "mockKey": "intake_fever",
+      "purpose": "intake",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "मला दोन दिवसांपासून ताप आणि डोकेदुखी आहे.",
+      "expectedNormalizedText": "मला दोन दिवसांपासून ताप आणि डोकेदुखी आहे.",
+      "expectedDuration": "2 days",
+      "expectedFever": "yes",
+      "expectedAllergy": null,
+      "expectedCurrentMeds": null
+    },
+    {
+      "id": "followup_duration",
+      "mockKey": "followup_duration",
+      "purpose": "followup",
+      "qid": "q_duration",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "दोन दिवसांपासून त्रास आहे.",
+      "expectedNormalizedText": "दोन दिवसांपासून त्रास आहे.",
+      "expectedDuration": "2 days"
+    },
+    {
+      "id": "followup_allergy",
+      "mockKey": "followup_allergy",
+      "purpose": "followup",
+      "qid": "q_allergy",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "कोणतीही अ‍ॅलर्जी नाही.",
+      "expectedNormalizedText": "कोणतीही अॅलर्जी नाही.",
+      "expectedAllergy": null
+    },
+    {
+      "id": "followup_combined",
+      "mockKey": "followup",
+      "purpose": "followup",
+      "qid": "q_fever",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "दोन दिवसांपासून ताप आहे, कोणतीही अ‍ॅलर्जी नाही.",
+      "expectedNormalizedText": "दोन दिवसांपासून ताप आहे, कोणतीही अॅलर्जी नाही.",
+      "expectedDuration": "2 days",
+      "expectedFever": "yes",
+      "expectedAllergy": null
+    },
+    {
+      "id": "mr_plain",
+      "mockKey": "mr_plain",
+      "purpose": "intake",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "मला ३ दिवसांपासून खोकला आणि घसादुखी आहे.",
+      "expectedNormalizedText": "मला 3 दिवसांपासून खोकला आणि घसादुखी आहे."
+    },
+    {
+      "id": "hi_plain",
+      "mockKey": "hi_plain",
+      "purpose": "intake",
+      "lang": "hi-IN",
+      "detectedLanguage": "Hindi",
+      "transcript": "मुझे २ दिन से बुखार और सिरदर्द है।",
+      "expectedNormalizedText": "मुझे 2 दिन से बुखार और सिरदर्द है।"
+    },
+    {
+      "id": "en_plain",
+      "mockKey": "en_plain",
+      "purpose": "intake",
+      "lang": "en-IN",
+      "detectedLanguage": "English",
+      "transcript": "I have fever and cough for 2 days, no allergies.",
+      "expectedNormalizedText": "I have fever and cough for 2 days, no allergies."
+    },
+    {
+      "id": "mixed_mr_en",
+      "mockKey": "mixed_mr_en",
+      "purpose": "intake",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "मला २ दिवसांपासून fever आहे आणि Paracetamol ५०० घेतोय.",
+      "expectedNormalizedText": "मला 2 दिवसांपासून fever आहे आणि Paracetamol 500 घेतोय.",
+      "expectedDrugs": ["Paracetamol"]
+    },
+    {
+      "id": "drug_in_devanagari",
+      "mockKey": "drug_in_devanagari",
+      "purpose": "intake",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "सकाळी आणि रात्री जेवणानंतर पॅरासिटामॉल ५०० गोळी घेतोय.",
+      "expectedNormalizedText": "सकाळी आणि रात्री जेवणानंतर पॅरासिटामॉल 500 गोळी घेतोय.",
+      "expectedDrugs": ["Paracetamol"]
+    },
+    {
+      "id": "drug_amoxicillin_mr",
+      "mockKey": "drug_amoxicillin_mr",
+      "purpose": "intake",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "अ‍ॅमोक्सिसिलिन ५०० कॅप्सूल सकाळी जेवणानंतर घेतो आहे.",
+      "expectedNormalizedText": "अॅमोक्सिसिलिन 500 कॅप्सूल सकाळी जेवणानंतर घेतो आहे.",
+      "expectedDrugs": ["Amoxicillin"]
+    }
+  ],
+  "teachback": [
+    {
+      "id": "teachback_pass_morning_night_after",
+      "mockKey": "teachback_pass",
+      "purpose": "teachback",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "सकाळी आणि रात्री जेवणानंतर.",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 1,
+      "expectedPass": true,
+      "expectedOutcome": "pass",
+      "expectedWrongFields": []
+    },
+    {
+      "id": "teachback_pass_after_replay",
+      "mockKey": "teachback_morning_night_after",
+      "purpose": "teachback",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "सकाळी आणि रात्री जेवणानंतर.",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 2,
+      "expectedPass": true,
+      "expectedOutcome": "pass_after_replay",
+      "expectedWrongFields": []
+    },
+    {
+      "id": "teachback_wrong_attempt_1",
+      "mockKey": "teachback_wrong",
+      "purpose": "teachback",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "दुपारी जेवणापूर्वी.",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 1,
+      "expectedPass": false,
+      "expectedOutcome": "retry_once",
+      "expectedWrongFields": ["slots", "food"]
+    },
+    {
+      "id": "teachback_wrong_attempt_2",
+      "mockKey": "teachback_miss",
+      "purpose": "teachback",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "दुपारी जेवणापूर्वी.",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 2,
+      "expectedPass": false,
+      "expectedOutcome": "needs_human",
+      "expectedWrongFields": ["slots", "food"]
+    },
+    {
+      "id": "teachback_uncertain",
+      "mockKey": "uncertain",
+      "purpose": "teachback",
+      "lang": "mr-IN",
+      "detectedLanguage": "Marathi",
+      "transcript": "अं... हं...",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 1,
+      "expectedPass": false,
+      "expectedOutcome": "retry_once",
+      "expectedWrongFields": ["slots", "food"]
+    },
+    {
+      "id": "teachback_hi",
+      "mockKey": "teachback_hi",
+      "purpose": "teachback",
+      "lang": "hi-IN",
+      "detectedLanguage": "Hindi",
+      "transcript": "सुबह और रात को खाने के बाद।",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 1,
+      "expectedPass": true,
+      "expectedOutcome": "pass",
+      "expectedWrongFields": []
+    },
+    {
+      "id": "teachback_en",
+      "mockKey": "teachback_en",
+      "purpose": "teachback",
+      "lang": "en-IN",
+      "detectedLanguage": "English",
+      "transcript": "Morning and night after food.",
+      "expectedSlots": ["M", "N"],
+      "expectedFood": "after",
+      "attempt": 1,
+      "expectedPass": true,
+      "expectedOutcome": "pass",
+      "expectedWrongFields": []
+    }
+  ]
+}

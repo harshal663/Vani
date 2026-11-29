@@ -1,8 +1,9 @@
+// purpose: Patient consultation page with Wispr/manual TextAreaSource dictation, @vani/parser, live WS brief/teach-back, and Safety Lock.
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
@@ -21,14 +22,54 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
 } from 'lucide-react';
-import { useQueue } from '@/context/QueueContext';
+import {
+  useSessionSocket,
+  type ClinicalBrief,
+  type IntakeOriginalResponse,
+  type TeachbackResult,
+  type WsEvent,
+} from '@vani/api-client';
+import { buildRxSummary } from '@vani/funnel';
+import { useQueue, type IntakeStatusInfo } from '@/context/QueueContext';
 import { AllergyAlert, MedicationItem } from '@/lib/mockPatients';
 import type {
   PatientIntakePayload,
   TeachbackRecord,
   TeachbackSummary,
 } from '@/lib/sessionBridge';
+import {
+  createDoctorApiClient,
+  deriveTeachbackSummaryFromWorkerResults,
+  getConfiguredApiBase,
+  getIntakeOriginal,
+  getLockedRxSummary,
+  getStoredDoctorAuth,
+  isBackendEnabled,
+  isVaniApiError,
+  loadDoctorDraft,
+  lockSessionPrescription,
+  mapClinicalBriefToIntakePayload,
+  mapTeachbackResultsToRecords,
+  saveDoctorDraft,
+  saveLockedRxSummary,
+  syncOrCreateBackendSession,
+  type StoredLockedRxSummary,
+  type SyncedBackendSession,
+} from '@/lib/backendTransport';
+import {
+  VOICE_LOCK_BLOCKED_MESSAGE,
+  bindWisprTextArea,
+  createDebouncedPrescriptionParser,
+  detectVoiceApprovalCommand,
+  isSpokenEditCommand,
+  parsedCardsToMedicationItems,
+  processDictationText,
+  validateMedicationItemsWithParser,
+  type DiffChip,
+  type ParsedCard,
+} from '@/lib/dictationSource';
 import { PatientAvatar } from '@/components/PatientAvatar';
 import { FollowUpBadge, StatusBadge } from '@/components/StatusBadge';
 import { PatientNotFound } from '@/components/PatientNotFound';
@@ -68,6 +109,77 @@ function getAllergyMatch(
   return allergies.find((allergy) =>
     allergy.conflictKeywords.some((kw) => normalized.includes(kw.toLowerCase()))
   );
+}
+
+const ALLERGY_CLASS_KEYWORDS: Record<string, string[]> = {
+  penicillin: ['penicillin', 'amoxicillin', 'ampicillin', 'augmentin'],
+  sulfa: ['sulfa', 'sulfamethoxazole', 'cotrimoxazole'],
+  nsaid: ['nsaid', 'ibuprofen', 'diclofenac', 'aspirin', 'naproxen'],
+};
+
+const NEGATIVE_ALLERGY_TERMS = new Set([
+  'none',
+  'nil',
+  'na',
+  'n/a',
+  'nkda',
+  'no',
+  'no known',
+  'no known allergies',
+  'नाही',
+  'नाहीत',
+]);
+
+function buildAllergyAlertsFromBrief(
+  brief: ClinicalBrief | null | undefined
+): AllergyAlert[] {
+  if (!brief) return [];
+  const rawSources = [
+    ...(Array.isArray(brief.fields?.allergies) ? brief.fields.allergies : []),
+    ...(typeof brief.allergy === 'string' && brief.allergy.trim()
+      ? [brief.allergy]
+      : []),
+  ];
+
+  const alerts: AllergyAlert[] = [];
+  const seen = new Set<string>();
+
+  for (const source of rawSources) {
+    const parts = source
+      .split(/[,;]+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+    for (const term of parts) {
+      const normalized = term.toLowerCase();
+      if (NEGATIVE_ALLERGY_TERMS.has(normalized) || seen.has(normalized)) {
+        continue;
+      }
+      seen.add(normalized);
+
+      const keywordSet = new Set<string>([normalized]);
+      for (const word of normalized.split(/\s+/)) {
+        if (word.length >= 3 && word !== 'allergy' && word !== 'allergic') {
+          keywordSet.add(word);
+        }
+      }
+      for (const [cls, aliases] of Object.entries(ALLERGY_CLASS_KEYWORDS)) {
+        if (normalized.includes(cls) || aliases.some((a) => normalized.includes(a))) {
+          for (const alias of aliases) {
+            keywordSet.add(alias);
+          }
+        }
+      }
+
+      alerts.push({
+        allergen: term,
+        reaction: 'Patient-reported allergy',
+        conflictKeywords: Array.from(keywordSet),
+      });
+    }
+  }
+
+  return alerts;
 }
 
 function getAmbiguityReason(item: MedicationItem): string | null {
@@ -235,27 +347,103 @@ function formatTeachbackOutcomeLabel(outcome: TeachbackRecord['outcome']): strin
 
 export default function PatientConsultationPage() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
   const prefersReducedMotion = Boolean(useReducedMotion());
   const {
     getPatientById,
     prescriptionsByPatient,
     teachbackStatusById,
+    intakeStatusById,
+    isHydrated,
     completeConsultation,
     updatePatientStatus,
+    updateIntakeStatus,
     showToast,
   } = useQueue();
 
-  const patient = getPatientById(params.id);
+  const queuePatient = getPatientById(params.id);
+
+  const [backendSession, setBackendSession] = useState<SyncedBackendSession | null>(
+    null
+  );
+  const [clinicalBrief, setClinicalBrief] = useState<ClinicalBrief | null>(null);
+
+  const patient = useMemo(() => {
+    if (queuePatient) return queuePatient;
+    const snap = backendSession?.snapshot;
+    if (!snap) return undefined;
+    const activeBrief = clinicalBrief ?? snap.brief;
+    return {
+      id: snap.sessionId,
+      queueNumber: snap.sessionId.slice(-2).toUpperCase(),
+      name: snap.patientLabel || 'OPD Patient',
+      age: 35,
+      gender: 'Other' as const,
+      location: snap.clinicId,
+      contact: snap.sessionId,
+      appointmentTime: '10:00',
+      appointmentDisplay: new Date(snap.createdAt * 1000).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      slotGroup: 'morning' as const,
+      status: snap.status === 'closed' ? ('done' as const) : ('in_consult' as const),
+      avatarBg: '#e4e4d0',
+      avatarTone: '#034f46',
+      avatarInitials: (snap.patientLabel || 'OP').slice(0, 2).toUpperCase(),
+      allergies: buildAllergyAlertsFromBrief(activeBrief),
+      chronicConditions: [],
+      chiefComplaint: {
+        summary:
+          activeBrief?.chiefComplaint ||
+          'Live Worker consultation session synced from clinic queue.',
+        patientQuoteDevanagari: activeBrief?.cleanMr || activeBrief?.transcriptMr,
+        vitals: { bp: '—', pulse: '—', temp: '—', spo2: '—' },
+        onset: activeBrief?.duration || 'Today',
+      },
+      lastVisit: {
+        date: 'Current Session',
+        diagnosis: 'Active Worker Session',
+        notes: activeBrief?.briefText || 'Awaiting clinical review.',
+      },
+      previousPrescription: [],
+      dictationDemo: {
+        transcript: 'Paracetamol 500mg 1-0-1 after food for 3 days',
+        items: [
+          {
+            medicineName: 'Paracetamol',
+            dosage: '500 mg',
+            frequency: '1-0-1',
+            duration: '3 days',
+            specialNotes: 'After food',
+          },
+        ],
+      },
+    };
+  }, [queuePatient, backendSession, clinicalBrief]);
 
   const [rxItems, setRxItems] = useState<MedicationItem[]>(() => {
     if (!params.id) return [];
-    return prescriptionsByPatient[params.id] ?? [];
+    const saved = prescriptionsByPatient[params.id];
+    if (saved && saved.length > 0) return saved;
+    const draft = loadDoctorDraft(params.id);
+    return draft?.items ?? [];
   });
+
+  const [dictationText, setDictationText] = useState<string>(() => {
+    if (!params.id) return '';
+    return loadDoctorDraft(params.id)?.dictationText ?? '';
+  });
+  const [parsedCards, setParsedCards] = useState<ParsedCard[]>([]);
+  const [diffChip, setDiffChip] = useState<DiffChip | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<ParsedCard[] | null>(null);
+  const [voiceLockWarning, setVoiceLockWarning] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [overriddenAllergyIds, setOverriddenAllergyIds] = useState<
     Record<string, boolean>
   >({});
+  const [acknowledgedDuplicateDrugIds, setAcknowledgedDuplicateDrugIds] =
+    useState<Record<string, boolean>>({});
 
   const [isSimulating, setIsSimulating] = useState(false);
   const [simTranscript, setSimTranscript] = useState('');
@@ -263,10 +451,64 @@ export default function PatientConsultationPage() {
   const [mobileSync, setMobileSync] = useState<SessionSyncSnapshot | null>(null);
   const [voiceConfirmEnabled, setVoiceConfirmEnabled] = useState(false);
   const [isContextExpanded, setIsContextExpanded] = useState(false);
+  const [isLocking, setIsLocking] = useState(false);
+  const [lockError, setLockError] = useState<string | null>(null);
+  const [workerTeachbackResults, setWorkerTeachbackResults] = useState<
+    TeachbackResult[]
+  >([]);
+  const [liveIntakeStatus, setLiveIntakeStatus] = useState<IntakeStatusInfo | null>(
+    null
+  );
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [originalTranscript, setOriginalTranscript] =
+    useState<IntakeOriginalResponse | null>(null);
+  const [isLoadingOriginal, setIsLoadingOriginal] = useState(false);
+  const [originalError, setOriginalError] = useState<string | null>(null);
+  const [lockedRxSummary, setLockedRxSummary] = useState<StoredLockedRxSummary | null>(
+    () => (params.id ? getLockedRxSummary(params.id) : null)
+  );
 
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wordIndexRef = useRef(0);
   const voiceCommandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dictationTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const parsedCardsRef = useRef<ParsedCard[]>(parsedCards);
+  const rxItemsRef = useRef<MedicationItem[]>(rxItems);
+  const lockIdempotencyKeyRef = useRef<string | null>(null);
+  const dictationRawRef = useRef<string>(dictationText.trim());
+
+  const briefRev = clinicalBrief?.rev;
+  useEffect(() => {
+    setShowOriginal(false);
+    setOriginalTranscript(null);
+    setOriginalError(null);
+  }, [briefRev]);
+
+  useEffect(() => {
+    parsedCardsRef.current = parsedCards;
+  }, [parsedCards]);
+
+  useEffect(() => {
+    rxItemsRef.current = rxItems;
+  }, [rxItems]);
+
+  // Reset idempotency key when prescription items change
+  useEffect(() => {
+    lockIdempotencyKeyRef.current = null;
+    setLockError(null);
+  }, [rxItems]);
+
+  // Persist doctor draft locally so connection drops never lose work
+  useEffect(() => {
+    if (!params.id) return;
+    saveDoctorDraft(params.id, dictationText, rxItems);
+  }, [params.id, dictationText, rxItems]);
+
+  // Keep @vani/parser validation cards in sync with current MedicationItem list
+  const parserValidation = useMemo(
+    () => validateMedicationItemsWithParser(rxItems),
+    [rxItems]
+  );
 
   const analysis = useMemo(() => {
     if (!patient) {
@@ -302,18 +544,189 @@ export default function PatientConsultationPage() {
   }, [patient, rxItems, overriddenAllergyIds]);
 
   const canApprove =
-    analysis.namedItemCount > 0 && analysis.unresolvedAllergies === 0;
+    analysis.namedItemCount > 0 &&
+    analysis.unresolvedAllergies === 0 &&
+    !parserValidation.hasRedFlags &&
+    parserValidation.rxItems.length > 0 &&
+    !isLocking;
 
-  const handleApproveAndSend = useCallback(() => {
-    if (!patient) return;
-    const validItems = rxItems.filter(
-      (item) => item.medicineName.trim().length > 0
-    );
-    if (validItems.length === 0 || analysis.unresolvedAllergies > 0) return;
+  const handleApproveAndSend = useCallback(
+    async (triggerSource: 'tap' | 'ctrl_enter' = 'tap') => {
+      if (!patient) return;
+      if (triggerSource !== 'tap' && triggerSource !== 'ctrl_enter') {
+        setVoiceLockWarning(VOICE_LOCK_BLOCKED_MESSAGE);
+        showToast(VOICE_LOCK_BLOCKED_MESSAGE);
+        return;
+      }
 
-    completeConsultation(patient.id, validItems);
-    router.push('/');
-  }, [patient, rxItems, analysis.unresolvedAllergies, completeConsultation, router]);
+      const validItems = rxItems.filter(
+        (item) => item.medicineName.trim().length > 0
+      );
+      if (validItems.length === 0 || analysis.unresolvedAllergies > 0 || isLocking) {
+        return;
+      }
+
+      setLockError(null);
+
+      const validated = validateMedicationItemsWithParser(validItems);
+      if (validated.hasRedFlags || validated.rxItems.length === 0) {
+        const firstErr =
+          validated.cards.find((c) => c.errors.length > 0)?.errors[0] ||
+          'Resolve prescription validation errors or missing fields before locking.';
+        setLockError(firstErr);
+        showToast(firstErr);
+        return;
+      }
+
+      if (isBackendEnabled()) {
+        let sessionId = backendSession?.sessionId;
+        if (!sessionId) {
+          const synced = await syncOrCreateBackendSession(
+            patient.id,
+            patient.name
+          );
+          if (synced) {
+            setBackendSession(synced);
+            sessionId = synced.sessionId;
+          }
+        }
+
+        if (!sessionId) {
+          const msg =
+            'Unable to connect to clinic Worker session. Sign in at /login or retry.';
+          setLockError(msg);
+          showToast(msg);
+          return;
+        }
+
+        if (!lockIdempotencyKeyRef.current) {
+          lockIdempotencyKeyRef.current =
+            typeof globalThis.crypto?.randomUUID === 'function'
+              ? globalThis.crypto.randomUUID()
+              : `rx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        }
+
+        const acknowledgedWarningsSet = new Set<string>();
+        validItems.forEach((medItem, idx) => {
+          const card = validated.cards[idx];
+          const drugId = card?.drugId;
+          if (!drugId) return;
+          if (overriddenAllergyIds[medItem.id]) {
+            acknowledgedWarningsSet.add(`ALLERGY_CONFLICT:${drugId}`);
+          }
+          const hasDupWarning = card.warnings.some((w) =>
+            w.startsWith('Duplicate drug')
+          );
+          if (hasDupWarning && acknowledgedDuplicateDrugIds[drugId]) {
+            acknowledgedWarningsSet.add(`DUPLICATE_DRUG:${drugId}`);
+          }
+        });
+
+        setIsLocking(true);
+        try {
+          const rawForLock = dictationRawRef.current;
+          const locked = await lockSessionPrescription({
+            sessionId,
+            items: validated.rxItems,
+            acknowledgedWarnings: Array.from(acknowledgedWarningsSet),
+            triggerSource,
+            ...(rawForLock ? { dictationRaw: rawForLock } : {}),
+            idempotencyKey: lockIdempotencyKeyRef.current,
+          });
+          lockIdempotencyKeyRef.current = null;
+          const summary400 =
+            locked.summary400 || buildRxSummary(locked.items).summary400;
+          const storedSummary: StoredLockedRxSummary = {
+            sessionId,
+            version: locked.version,
+            lockedAt: locked.lockedAt,
+            summary400,
+            summarySource: locked.summarySource ?? 'deterministic',
+            dictationRaw: locked.dictationRaw ?? (rawForLock || undefined),
+          };
+          saveLockedRxSummary([patient.id, sessionId], storedSummary);
+          setLockedRxSummary(storedSummary);
+          completeConsultation(patient.id, validItems, {
+            alreadyLockedOnWorker: true,
+          });
+          showToast(
+            `Prescription v${locked.version} locked & sent to ${patient.name}.`
+          );
+          return;
+        } catch (err) {
+          const msg = isVaniApiError(err)
+            ? err.detail
+            : err instanceof Error
+              ? err.message
+              : 'Unable to lock prescription on clinic Worker.';
+          setLockError(msg);
+          showToast(msg);
+          return;
+        } finally {
+          setIsLocking(false);
+        }
+      }
+
+      const deterministic = buildRxSummary(validated.rxItems);
+      const fallbackSummary: StoredLockedRxSummary = {
+        sessionId: patient.id,
+        version: (lockedRxSummary?.version ?? 0) + 1,
+        lockedAt: Math.floor(Date.now() / 1000),
+        summary400: deterministic.summary400,
+        summarySource: 'deterministic',
+        dictationRaw: dictationRawRef.current || undefined,
+      };
+      saveLockedRxSummary([patient.id], fallbackSummary);
+      setLockedRxSummary(fallbackSummary);
+      completeConsultation(patient.id, validItems);
+      showToast(
+        `Prescription v${fallbackSummary.version} locked & sent to ${patient.name}.`
+      );
+    },
+    [
+      patient,
+      rxItems,
+      analysis.unresolvedAllergies,
+      isLocking,
+      backendSession?.sessionId,
+      overriddenAllergyIds,
+      acknowledgedDuplicateDrugIds,
+      lockedRxSummary?.version,
+      completeConsultation,
+      showToast,
+    ]
+  );
+
+  const handleToggleOriginal = useCallback(async () => {
+    const nextOpen = !showOriginal;
+    setShowOriginal(nextOpen);
+    if (!nextOpen) return;
+
+    const sessionId = backendSession?.sessionId ?? clinicalBrief?.sessionId;
+    if (!sessionId || originalTranscript || isLoadingOriginal) return;
+
+    setIsLoadingOriginal(true);
+    setOriginalError(null);
+    try {
+      const original = await getIntakeOriginal(sessionId);
+      setOriginalTranscript(original);
+    } catch (err) {
+      const msg = isVaniApiError(err)
+        ? err.detail
+        : err instanceof Error
+          ? err.message
+          : 'Unable to load original transcript.';
+      setOriginalError(msg);
+    } finally {
+      setIsLoadingOriginal(false);
+    }
+  }, [
+    showOriginal,
+    backendSession?.sessionId,
+    clinicalBrief?.sessionId,
+    originalTranscript,
+    isLoadingOriginal,
+  ]);
 
   const canApproveRef = useRef(canApprove);
   const handleApproveAndSendRef = useRef(handleApproveAndSend);
@@ -326,6 +739,163 @@ export default function PatientConsultationPage() {
     handleApproveAndSendRef.current = handleApproveAndSend;
   }, [handleApproveAndSend]);
 
+  // Keyboard Safety Lock shortcut: Ctrl+Enter / Cmd+Enter
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        if (!canApproveRef.current) return;
+        event.preventDefault();
+        void handleApproveAndSendRef.current('ctrl_enter');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const applyDictationTextProcessing = useCallback(
+    (rawText: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        setParsedCards([]);
+        setVoiceLockWarning(null);
+        setEditError(null);
+        return;
+      }
+
+      const activeCards =
+        parsedCardsRef.current.length > 0
+          ? parsedCardsRef.current
+          : validateMedicationItemsWithParser(rxItemsRef.current).cards;
+
+      const outcome = processDictationText(rawText, activeCards);
+
+      if (outcome.blockedVoiceLock) {
+        setVoiceLockWarning(outcome.voiceLockMessage ?? VOICE_LOCK_BLOCKED_MESSAGE);
+        showToast(outcome.voiceLockMessage ?? VOICE_LOCK_BLOCKED_MESSAGE);
+        return;
+      }
+
+      setVoiceLockWarning(null);
+
+      if (outcome.editResult) {
+        if (outcome.editResult.applied) {
+          setEditError(null);
+          setUndoSnapshot(outcome.editResult.undoSnapshot);
+          setDiffChip(outcome.editResult.diffChip);
+          setParsedCards(outcome.editResult.cards);
+          const nextMeds = parsedCardsToMedicationItems(
+            outcome.editResult.cards,
+            rxItemsRef.current
+          );
+          setRxItems(nextMeds);
+          if (outcome.editResult.diffChip) {
+            showToast(outcome.editResult.diffChip.summary);
+          }
+        } else if (outcome.editResult.error) {
+          setEditError(outcome.editResult.error);
+        }
+        return;
+      }
+
+      if (outcome.parseResult) {
+        setEditError(null);
+        setParsedCards(outcome.parseResult.cards);
+        if (outcome.parseResult.cards.length > 0) {
+          const nextMeds = parsedCardsToMedicationItems(
+            outcome.parseResult.cards,
+            rxItemsRef.current
+          );
+          setRxItems(nextMeds);
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const debouncedParser = useMemo(
+    () =>
+      createDebouncedPrescriptionParser((result) => {
+        if (result.isVoiceApprovalAttempt) {
+          setVoiceLockWarning(VOICE_LOCK_BLOCKED_MESSAGE);
+          showToast(VOICE_LOCK_BLOCKED_MESSAGE);
+          return;
+        }
+        setVoiceLockWarning(null);
+        setEditError(null);
+        setParsedCards(result.cards);
+        if (result.cards.length > 0) {
+          setRxItems((prev) => parsedCardsToMedicationItems(result.cards, prev));
+        }
+      }, 400),
+    [showToast]
+  );
+
+  const editTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastScheduledTextRef = useRef<string>(dictationText);
+  const hasPatient = Boolean(patient);
+
+  const scheduleDictationProcessing = useCallback(
+    (nextText: string) => {
+      setDictationText(nextText);
+      if (nextText === lastScheduledTextRef.current) {
+        return;
+      }
+      lastScheduledTextRef.current = nextText;
+
+      if (editTimerRef.current !== null) {
+        clearTimeout(editTimerRef.current);
+        editTimerRef.current = null;
+      }
+
+      if (detectVoiceApprovalCommand(nextText)) {
+        debouncedParser.cancel();
+        setVoiceLockWarning(VOICE_LOCK_BLOCKED_MESSAGE);
+        showToast(VOICE_LOCK_BLOCKED_MESSAGE);
+        return;
+      }
+
+      if (isSpokenEditCommand(nextText)) {
+        debouncedParser.cancel();
+        editTimerRef.current = setTimeout(() => {
+          editTimerRef.current = null;
+          applyDictationTextProcessing(nextText);
+        }, 400);
+        return;
+      }
+
+      debouncedParser.schedule(nextText);
+    },
+    [applyDictationTextProcessing, debouncedParser, showToast]
+  );
+
+  // Bind Wispr Flow / manual <textarea> via @vani/parser's TextAreaSource
+  useEffect(() => {
+    const el = dictationTextareaRef.current;
+    if (!el) return;
+
+    const { cleanup } = bindWisprTextArea(el, (evt) => {
+      scheduleDictationProcessing(evt.text);
+    });
+
+    return () => {
+      if (editTimerRef.current !== null) {
+        clearTimeout(editTimerRef.current);
+        editTimerRef.current = null;
+      }
+      cleanup();
+      debouncedParser.cancel();
+    };
+  }, [hasPatient, isHydrated, scheduleDictationProcessing, debouncedParser]);
+
+  const handleUndoSpokenEdit = useCallback(() => {
+    if (!undoSnapshot) return;
+    setParsedCards(undoSnapshot);
+    setRxItems((prev) => parsedCardsToMedicationItems(undoSnapshot, prev));
+    setDiffChip(null);
+    setUndoSnapshot(null);
+    showToast('Reverted last spoken edit.');
+  }, [undoSnapshot, showToast]);
+
   const {
     levels: waveformLevels,
     isActive: isWaveformActive,
@@ -334,20 +904,52 @@ export default function PatientConsultationPage() {
     stop: stopWaveform,
   } = useAudioWaveform(18);
 
-  const handleVoiceFinalResult = useCallback((spokenText: string) => {
-    const parsedItems = parseSpokenMedications(spokenText);
-    if (parsedItems.length === 0) return;
+  const handleVoiceFinalResult = useCallback(
+    (spokenText: string) => {
+      if (detectVoiceApprovalCommand(spokenText)) {
+        setVoiceLockWarning(VOICE_LOCK_BLOCKED_MESSAGE);
+        showToast(VOICE_LOCK_BLOCKED_MESSAGE);
+        return;
+      }
 
-    setRxItems((prev) => {
-      const hasOnlyBlankRow =
-        prev.length === 1 &&
-        !prev[0].medicineName.trim() &&
-        !prev[0].dosage.trim() &&
-        !prev[0].frequency.trim() &&
-        !prev[0].duration.trim();
-      return hasOnlyBlankRow ? parsedItems : [...prev, ...parsedItems];
-    });
-  }, []);
+      if (isSpokenEditCommand(spokenText)) {
+        applyDictationTextProcessing(spokenText);
+        return;
+      }
+
+      setDictationText((prev) => (prev ? `${prev} ${spokenText}` : spokenText));
+      const parsedItems = parseSpokenMedications(spokenText);
+      const parserResult = processDictationText(spokenText, parsedCardsRef.current);
+
+      if (parserResult.parseResult && parserResult.parseResult.cards.length > 0) {
+        setParsedCards((prev) => [...prev, ...parserResult.parseResult!.cards]);
+        const newItems = parsedCardsToMedicationItems(parserResult.parseResult.cards);
+        setRxItems((prev) => {
+          const hasOnlyBlankRow =
+            prev.length === 1 &&
+            !prev[0].medicineName.trim() &&
+            !prev[0].dosage.trim() &&
+            !prev[0].frequency.trim() &&
+            !prev[0].duration.trim();
+          return hasOnlyBlankRow ? newItems : [...prev, ...newItems];
+        });
+        return;
+      }
+
+      if (parsedItems.length === 0) return;
+
+      setRxItems((prev) => {
+        const hasOnlyBlankRow =
+          prev.length === 1 &&
+          !prev[0].medicineName.trim() &&
+          !prev[0].dosage.trim() &&
+          !prev[0].frequency.trim() &&
+          !prev[0].duration.trim();
+        return hasOnlyBlankRow ? parsedItems : [...prev, ...parsedItems];
+      });
+    },
+    [applyDictationTextProcessing, showToast]
+  );
 
   const handleVoiceCommand = useCallback(
     (cmd: VoiceCommand) => {
@@ -359,20 +961,9 @@ export default function PatientConsultationPage() {
 
       if (cmd === 'CONFIRM_AND_SEND') {
         stopWaveform();
-        if (canApproveRef.current) {
-          showToast('Voice command detected: Confirming & sending prescription…');
-          if (voiceCommandTimerRef.current) {
-            clearTimeout(voiceCommandTimerRef.current);
-          }
-          voiceCommandTimerRef.current = setTimeout(() => {
-            voiceCommandTimerRef.current = null;
-            handleApproveAndSendRef.current();
-          }, 350);
-        } else {
-          showToast(
-            'Voice command heard — add medications and resolve any allergy conflicts before sending.'
-          );
-        }
+        // Safety Lock (PRD DR-9): voice must NEVER trigger rx/lock
+        setVoiceLockWarning(VOICE_LOCK_BLOCKED_MESSAGE);
+        showToast(VOICE_LOCK_BLOCKED_MESSAGE);
       }
     },
     [showToast, stopWaveform]
@@ -393,21 +984,231 @@ export default function PatientConsultationPage() {
     onFinalResult: handleVoiceFinalResult,
   });
 
+  dictationRawRef.current = (
+    isSimulating ? simTranscript : dictationText || voiceTranscript
+  ).trim();
+
   // Clean up dictation and voice command timers on unmount
   useEffect(() => {
+    const timer = voiceCommandTimerRef.current;
     return () => {
       if (streamTimerRef.current) {
         clearInterval(streamTimerRef.current);
       }
-      if (voiceCommandTimerRef.current) {
-        clearTimeout(voiceCommandTimerRef.current);
+      if (timer) {
+        clearTimeout(timer);
       }
     };
   }, []);
 
-  // Poll session bridge for live patient mobile intake & teach-back updates
+  // Sync or create Worker session when backend mode is active
   useEffect(() => {
-    if (!patient?.id) return;
+    if (!params.id || !isBackendEnabled()) return;
+    let cancelled = false;
+
+    const label = queuePatient?.name || `Patient ${params.id}`;
+    void syncOrCreateBackendSession(params.id, label).then((synced) => {
+      if (cancelled || !synced) return;
+      setBackendSession(synced);
+
+      if (synced.snapshot) {
+        const snap = synced.snapshot;
+        setClinicalBrief(snap.brief ?? null);
+        if (snap.intakeState) {
+          const statusInfo: IntakeStatusInfo = {
+            state: snap.intakeState,
+            rev: snap.intakeRev ?? 0,
+            retries: 0,
+          };
+          setLiveIntakeStatus(statusInfo);
+          updateIntakeStatus(snap.sessionId, statusInfo);
+        } else if (snap.brief?.state) {
+          const statusInfo: IntakeStatusInfo = {
+            state: snap.brief.state,
+            rev: snap.brief.rev ?? 1,
+            retries: snap.brief.retries ?? 0,
+          };
+          setLiveIntakeStatus(statusInfo);
+          updateIntakeStatus(snap.sessionId, statusInfo);
+        }
+        if (snap.latestRx) {
+          const summary400 =
+            snap.latestRx.summary400 || buildRxSummary(snap.latestRx.items).summary400;
+          const stored: StoredLockedRxSummary = {
+            sessionId: snap.sessionId,
+            version: snap.latestRx.version,
+            lockedAt: snap.latestRx.lockedAt,
+            summary400,
+            summarySource: snap.latestRx.summarySource ?? 'deterministic',
+            dictationRaw: snap.latestRx.dictationRaw,
+          };
+          saveLockedRxSummary([params.id, snap.sessionId], stored);
+          setLockedRxSummary(stored);
+        }
+        setWorkerTeachbackResults(snap.teachbackResults);
+        setMobileSync({
+          intake: mapClinicalBriefToIntakePayload(snap.brief),
+          teachback: mapTeachbackResultsToRecords(snap.teachbackResults),
+          teachbackSummary:
+            snap.teachbackResults.length > 0
+              ? deriveTeachbackSummaryFromWorkerResults(snap.teachbackResults)
+              : null,
+          consentAt: snap.consentAt
+            ? new Date(snap.consentAt * 1000).toISOString()
+            : null,
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [params.id, queuePatient?.name, updateIntakeStatus]);
+
+  const wsClient = useMemo(
+    () =>
+      isBackendEnabled()
+        ? createDoctorApiClient()
+        : undefined,
+    []
+  );
+
+  const handleSocketEvent = useCallback(
+    (evt: WsEvent) => {
+      if (evt.event === 'intake.state') {
+        setLiveIntakeStatus(evt.payload);
+        updateIntakeStatus(evt.sessionId, evt.payload);
+      } else if (evt.event === 'intake.brief') {
+        setClinicalBrief(evt.payload);
+        const nextStatus: IntakeStatusInfo = {
+          state: evt.payload.state ?? 'delivered',
+          rev: evt.payload.rev ?? 1,
+          retries: evt.payload.retries ?? 0,
+        };
+        setLiveIntakeStatus(nextStatus);
+        updateIntakeStatus(evt.sessionId, nextStatus);
+        const intakePayload = mapClinicalBriefToIntakePayload(evt.payload);
+        setMobileSync((prev) => ({
+          intake: intakePayload,
+          teachback: prev?.teachback ?? [],
+          teachbackSummary: prev?.teachbackSummary ?? null,
+          consentAt: prev?.consentAt ?? null,
+        }));
+        showToast('Live patient intake brief received.');
+      } else if (evt.event === 'intake.translation_ready') {
+        setClinicalBrief((prev) =>
+          prev
+            ? {
+                ...prev,
+                briefEn: evt.payload.briefEn,
+                translateStatus: evt.payload.translateStatus,
+                translateProvider: evt.payload.translateProvider,
+                translated:
+                  evt.payload.translateStatus === 'ready' &&
+                  Boolean(evt.payload.briefEn),
+              }
+            : prev
+        );
+      } else if (evt.event === 'rx.locked') {
+        const locked = evt.payload;
+        const summary400 =
+          locked.summary400 || buildRxSummary(locked.items).summary400;
+        const stored: StoredLockedRxSummary = {
+          sessionId: locked.sessionId,
+          version: locked.version,
+          lockedAt: locked.lockedAt,
+          summary400,
+          summarySource: locked.summarySource ?? 'deterministic',
+          dictationRaw: locked.dictationRaw,
+        };
+        saveLockedRxSummary([params.id, locked.sessionId], stored);
+        setLockedRxSummary(stored);
+      } else if (evt.event === 'teachback.result') {
+        setWorkerTeachbackResults((prev) => {
+          const next = [...prev];
+          const existingIdx = next.findIndex(
+            (r) =>
+              r.itemIdx === evt.payload.itemIdx &&
+              r.version === evt.payload.version
+          );
+          if (existingIdx >= 0) {
+            next[existingIdx] = evt.payload;
+          } else {
+            next.push(evt.payload);
+          }
+          setMobileSync((syncPrev) => ({
+            intake: syncPrev?.intake ?? null,
+            teachback: mapTeachbackResultsToRecords(next),
+            teachbackSummary: deriveTeachbackSummaryFromWorkerResults(next),
+            consentAt: syncPrev?.consentAt ?? null,
+          }));
+          return next;
+        });
+      } else if (evt.event === 'session.state') {
+        const snap = evt.payload;
+        setClinicalBrief(snap.brief ?? null);
+        if (snap.intakeState) {
+          const statusInfo: IntakeStatusInfo = {
+            state: snap.intakeState,
+            rev: snap.intakeRev ?? 0,
+            retries: 0,
+          };
+          setLiveIntakeStatus(statusInfo);
+          updateIntakeStatus(snap.sessionId, statusInfo);
+        } else if (snap.brief?.state) {
+          const statusInfo: IntakeStatusInfo = {
+            state: snap.brief.state,
+            rev: snap.brief.rev ?? 1,
+            retries: snap.brief.retries ?? 0,
+          };
+          setLiveIntakeStatus(statusInfo);
+          updateIntakeStatus(snap.sessionId, statusInfo);
+        }
+        if (snap.latestRx) {
+          const summary400 =
+            snap.latestRx.summary400 || buildRxSummary(snap.latestRx.items).summary400;
+          const stored: StoredLockedRxSummary = {
+            sessionId: snap.sessionId,
+            version: snap.latestRx.version,
+            lockedAt: snap.latestRx.lockedAt,
+            summary400,
+            summarySource: snap.latestRx.summarySource ?? 'deterministic',
+            dictationRaw: snap.latestRx.dictationRaw,
+          };
+          saveLockedRxSummary([params.id, snap.sessionId], stored);
+          setLockedRxSummary(stored);
+        }
+        setWorkerTeachbackResults(snap.teachbackResults);
+        setMobileSync({
+          intake: mapClinicalBriefToIntakePayload(snap.brief),
+          teachback: mapTeachbackResultsToRecords(snap.teachbackResults),
+          teachbackSummary:
+            snap.teachbackResults.length > 0
+              ? deriveTeachbackSummaryFromWorkerResults(snap.teachbackResults)
+              : null,
+          consentAt: snap.consentAt
+            ? new Date(snap.consentAt * 1000).toISOString()
+            : null,
+        });
+      } else if (evt.event === 'session.closed') {
+        setLiveIntakeStatus(null);
+        updateIntakeStatus(evt.sessionId, null);
+      }
+    },
+    [params.id, showToast, updateIntakeStatus]
+  );
+
+  useSessionSocket(backendSession?.sessionId ?? null, 'doctor', {
+    client: wsClient,
+    baseUrl: getConfiguredApiBase() ?? undefined,
+    token: getStoredDoctorAuth()?.token,
+    enabled: Boolean(backendSession?.sessionId),
+    onEvent: handleSocketEvent,
+  });
+
+  // Poll local Next.js session bridge as fallback when Worker session isn't active
+  useEffect(() => {
+    if (!patient?.id || backendSession?.sessionId) return;
     let cancelled = false;
 
     const fetchSessionSnapshot = async () => {
@@ -444,14 +1245,14 @@ export default function PatientConsultationPage() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [patient?.id]);
+  }, [patient?.id, backendSession?.sessionId]);
 
   // Automatically set patient to "in_consult" when doctor opens a waiting chart
   useEffect(() => {
-    if (patient && patient.status === 'waiting') {
-      updatePatientStatus(patient.id, 'in_consult');
+    if (queuePatient && queuePatient.status === 'waiting') {
+      updatePatientStatus(queuePatient.id, 'in_consult');
     }
-  }, [patient, updatePatientStatus]);
+  }, [queuePatient, updatePatientStatus]);
 
   const stopSimulationAndCommit = (populateItems: boolean) => {
     if (streamTimerRef.current) {
@@ -462,6 +1263,7 @@ export default function PatientConsultationPage() {
 
     if (populateItems && patient) {
       setSimTranscript(patient.dictationDemo.transcript);
+      setDictationText(patient.dictationDemo.transcript);
       const generated: MedicationItem[] = patient.dictationDemo.items.map(
         (item, index) => ({
           ...item,
@@ -469,6 +1271,7 @@ export default function PatientConsultationPage() {
         })
       );
       setRxItems(generated);
+      setParsedCards(validateMedicationItemsWithParser(generated).cards);
       setOverriddenAllergyIds({});
     }
   };
@@ -524,8 +1327,20 @@ export default function PatientConsultationPage() {
   };
 
   const handleClearTranscript = () => {
+    if (editTimerRef.current !== null) {
+      clearTimeout(editTimerRef.current);
+      editTimerRef.current = null;
+    }
+    debouncedParser.cancel();
+    lastScheduledTextRef.current = '';
     resetTranscript();
     setSimTranscript('');
+    setDictationText('');
+    setParsedCards([]);
+    setDiffChip(null);
+    setUndoSnapshot(null);
+    setVoiceLockWarning(null);
+    setEditError(null);
   };
 
   const handleCopyPreviousRx = () => {
@@ -593,22 +1408,44 @@ export default function PatientConsultationPage() {
     teachbackSummary?.missedMedicines && teachbackSummary.missedMedicines.length > 0
       ? teachbackSummary.missedMedicines
       : queueTeachback?.missedMedicines ?? [];
-  const hasFlaggedTeachback = mobileTeachback.some(
-    (entry) => entry.outcome === 'flagged'
-  );
+  const hasFlaggedTeachback =
+    mobileTeachback.some((entry) => entry.outcome === 'flagged') ||
+    workerTeachbackResults.some((entry) => entry.needsHuman);
   const needsTeachbackFollowUp =
     teachbackSummary?.status === 'needs_followup' ||
     queueTeachback?.status === 'needs_followup' ||
     hasFlaggedTeachback ||
     missedMedicines.length > 0;
+  const intakeStatus =
+    liveIntakeStatus ??
+    intakeStatusById[patient.id] ??
+    (backendSession?.sessionId
+      ? intakeStatusById[backendSession.sessionId]
+      : undefined);
+  const isPatientConfirming =
+    intakeStatus?.state === 'awaiting_confirm' ||
+    intakeStatus?.state === 'refined' ||
+    Boolean(
+      intakeStatus?.message &&
+        intakeStatus.message.toLowerCase().includes('confirming')
+    );
+  const urgentFlags = clinicalBrief?.urgentFlags ?? [];
+  const briefBadge = clinicalBrief?.badge ?? null;
+  const briefChips = clinicalBrief?.chips ?? [];
+  const hasOriginalSession = Boolean(
+    backendSession?.sessionId || clinicalBrief?.sessionId
+  );
+
   const hasMobileFeedback =
+    isPatientConfirming ||
+    Boolean(clinicalBrief) ||
     Boolean(mobileIntake) ||
     mobileTeachback.length > 0 ||
     needsTeachbackFollowUp ||
     teachbackSummary?.status === 'passed';
 
   const isAnyRecording = isListening || isSimulating;
-  const combinedTranscript = [voiceTranscript, simTranscript]
+  const combinedTranscript = [dictationText || voiceTranscript, simTranscript]
     .filter(Boolean)
     .join(' ');
   const voiceGuidance = getVoiceGuidanceMessage(
@@ -617,6 +1454,9 @@ export default function PatientConsultationPage() {
     isSpeechSupported
   );
   const isCommandModeActive = canApprove || voiceConfirmEnabled;
+  const patientMobileUrl =
+    backendSession?.patientUrl ||
+    `${process.env.NEXT_PUBLIC_PATIENT_APP_URL || 'http://localhost:5173'}/?s=${encodeURIComponent(patient.id)}&sync=1`;
 
   return (
     <div className="min-h-screen bg-[var(--canvas)] text-[var(--ink)]">
@@ -641,7 +1481,7 @@ export default function PatientConsultationPage() {
               {patient.contact}
             </span>
             <a
-              href={`${process.env.NEXT_PUBLIC_PATIENT_APP_URL || 'http://localhost:5173'}/?s=${encodeURIComponent(patient.id)}&sync=1`}
+              href={patientMobileUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="btn-transition inline-flex items-center gap-1.5 rounded-[12px] border border-[var(--border)] bg-transparent px-3 py-1.5 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--canvas-deep)]/60"
@@ -798,34 +1638,245 @@ export default function PatientConsultationPage() {
                 <section
                   aria-label="Patient mobile feedback"
                   className={
-                    needsTeachbackFollowUp
+                    needsTeachbackFollowUp || urgentFlags.length > 0
                       ? 'rounded-[12px] border border-[var(--danger)]/35 bg-[var(--danger-bg)] p-4 text-[var(--danger)]'
                       : 'rounded-[12px] border border-[var(--border-soft)] bg-[var(--canvas)] p-4 text-[var(--ink)]'
                   }
                 >
-                  <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <h2 className="overline-label">Patient Mobile Sync</h2>
                     </div>
-                    <span
-                      className={
-                        needsTeachbackFollowUp
-                          ? 'font-data rounded-[4px] border border-[var(--danger)]/35 bg-[var(--white)] px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)]'
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {briefBadge && (
+                        <span
+                          data-testid="brief-delivery-badge"
+                          className={`font-data rounded-[4px] border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                            briefBadge === 'confirmed'
+                              ? 'border-[var(--border-soft)] bg-[var(--success-bg)] text-[var(--success)]'
+                              : briefBadge === 'edited'
+                                ? 'border-[var(--border)] bg-[var(--brand)] text-[var(--on-brand)]'
+                                : 'border-[var(--warning)]/35 bg-[var(--warning-bg)] text-[var(--warning)]'
+                          }`}
+                        >
+                          {briefBadge}
+                        </span>
+                      )}
+                      <span
+                        className={
+                          needsTeachbackFollowUp
+                            ? 'font-data rounded-[4px] border border-[var(--danger)]/35 bg-[var(--white)] px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)]'
+                            : teachbackSummary?.status === 'passed'
+                              ? 'font-data rounded-[4px] border border-[var(--border-soft)] bg-[var(--success-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--success)]'
+                              : 'font-data rounded-[4px] border border-[var(--border-soft)] bg-[var(--canvas-deep)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)]'
+                        }
+                      >
+                        {needsTeachbackFollowUp
+                          ? 'Needs Follow-up'
                           : teachbackSummary?.status === 'passed'
-                            ? 'font-data rounded-[4px] border border-[var(--border-soft)] bg-[var(--success-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--success)]'
-                            : 'font-data rounded-[4px] border border-[var(--border-soft)] bg-[var(--canvas-deep)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink)]'
-                      }
-                    >
-                      {needsTeachbackFollowUp
-                        ? 'Needs Follow-up'
-                        : teachbackSummary?.status === 'passed'
-                          ? 'Teach-Back Passed'
-                          : 'Live'}
-                    </span>
+                            ? 'Teach-Back Passed'
+                            : 'Live'}
+                      </span>
+                    </div>
                   </div>
 
-                  {mobileIntake && (
+                  {isPatientConfirming && (
+                    <div
+                      data-testid="patient-confirming-indicator"
+                      role="status"
+                      aria-live="polite"
+                      className="mb-3 flex items-center justify-between gap-2 rounded-[8px] border border-[var(--warning)]/35 bg-[var(--warning-bg)] px-3 py-2 text-[12px] font-medium text-[var(--warning)]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {intakeStatus?.message?.trim() || 'patient is confirming'}
+                        </span>
+                      </span>
+                      {typeof intakeStatus?.rev === 'number' && (
+                        <span className="font-data text-[11px] opacity-85">
+                          rev {intakeStatus.rev}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {clinicalBrief ? (
+                    <div className="space-y-2.5 text-[13px] text-[var(--ink)]">
+                      {urgentFlags.length > 0 && (
+                        <div
+                          data-testid="urgent-flags-callout"
+                          role="alert"
+                          className="rounded-[8px] border border-[var(--danger)]/40 bg-[var(--danger-bg)] p-3 text-[var(--danger)]"
+                        >
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle
+                              className="mt-0.5 h-4 w-4 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="overline-label text-[var(--danger)]">
+                                Urgent Clinical Attention ({urgentFlags.length})
+                              </p>
+                              <ul className="space-y-1 text-[12px]">
+                                {urgentFlags.map((flag, idx) => (
+                                  <li
+                                    key={`${flag.category}-${flag.matchedTerm}-${idx}`}
+                                    className="flex flex-wrap items-center justify-between gap-1.5"
+                                  >
+                                    <span className="font-semibold capitalize">
+                                      {flag.category.replace(/_/g, ' ')}: “
+                                      {flag.matchedTerm}”
+                                    </span>
+                                    <span className="font-data rounded-[4px] border border-[var(--danger)]/30 bg-[var(--white)]/85 px-1.5 py-0.5 text-[10px] font-semibold">
+                                      {flag.sourceLang.toUpperCase()} · {flag.reviewStatus}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/50 px-3 py-2.5">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="overline-label text-[10px] text-[var(--ink)]">
+                            Patient Brief (Marathi)
+                          </span>
+                          {clinicalBrief.cleanSource && (
+                            <span className="font-data text-[10px] text-[var(--text-muted)]">
+                              {clinicalBrief.cleanSource}
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          lang="mr"
+                          className="text-[14px] leading-relaxed text-[var(--ink-darkest)]"
+                        >
+                          {clinicalBrief.cleanMr ||
+                            clinicalBrief.transcriptMr ||
+                            clinicalBrief.briefText}
+                        </p>
+                      </div>
+
+                      {clinicalBrief.translateStatus === 'unavailable_mismatch' ? (
+                        <div
+                          role="alert"
+                          className="rounded-[8px] border border-[var(--warning)]/35 bg-[var(--warning-bg)] px-3 py-2 text-[12px] text-[var(--warning)]"
+                        >
+                          <p className="font-semibold">
+                            Translation hidden — entity mismatch warning
+                          </p>
+                          <p className="mt-0.5">
+                            Numbers or drug names in English translation did not match the Marathi source. Rely on the Marathi brief or Show Original.
+                          </p>
+                        </div>
+                      ) : clinicalBrief.translateStatus === 'pending' ? (
+                        <p className="font-data rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/35 px-3 py-2 text-[12px] text-[var(--text-muted)]">
+                          English translation pending
+                        </p>
+                      ) : clinicalBrief.briefEn ? (
+                        <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--white)]/80 px-3 py-2">
+                          <span className="overline-label block text-[10px] text-[var(--text-muted)]">
+                            English Brief
+                          </span>
+                          <p className="mt-0.5 text-[13px] leading-snug text-[var(--ink)]">
+                            {clinicalBrief.briefEn}
+                          </p>
+                        </div>
+                      ) : clinicalBrief.translateStatus === 'unavailable' ? (
+                        <p className="font-data rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/35 px-3 py-2 text-[12px] text-[var(--text-muted)]">
+                          English translation unavailable
+                        </p>
+                      ) : null}
+
+                      {briefChips.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {briefChips.map((chip) => {
+                            const label = chip.label_en || chip.label_mr;
+                            const displayText =
+                              chip.value &&
+                              chip.value.trim().toLowerCase() !==
+                                label.trim().toLowerCase()
+                                ? `${label}: ${chip.value}`
+                                : label;
+                            return (
+                              <span
+                                key={chip.id}
+                                className={`inline-flex items-center gap-1 rounded-[9999px] border px-2.5 py-0.5 text-[11px] font-medium ${
+                                  chip.kind === 'allergy'
+                                    ? 'border-[var(--danger)]/35 bg-[var(--danger-bg)] text-[var(--danger)]'
+                                    : chip.kind === 'negative'
+                                      ? 'border-[var(--border-soft)] bg-[var(--canvas-deep)]/70 text-[var(--text-muted)]'
+                                      : 'border-[var(--border-soft)] bg-[var(--white)] text-[var(--ink)]'
+                                }`}
+                              >
+                                <span>{displayText}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {hasOriginalSession && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            data-testid="show-original-button"
+                            onClick={() => void handleToggleOriginal()}
+                            disabled={isLoadingOriginal}
+                            aria-expanded={showOriginal}
+                            className="btn-transition inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--white)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--brand)] disabled:opacity-50"
+                          >
+                            {isLoadingOriginal
+                              ? 'Loading Original…'
+                              : showOriginal
+                                ? 'Hide Original'
+                                : 'Show Original'}
+                          </button>
+
+                          {showOriginal && (
+                            <div className="mt-2 rounded-[8px] border border-[var(--border-soft)] bg-[var(--white)] px-3 py-2.5 text-[12px] text-[var(--ink)]">
+                              {isLoadingOriginal ? (
+                                <p className="text-[var(--text-muted)]">
+                                  Fetching audited original transcript…
+                                </p>
+                              ) : originalError ? (
+                                <p className="text-[var(--danger)]">{originalError}</p>
+                              ) : originalTranscript ? (
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="overline-label text-[10px] text-[var(--text-muted)]">
+                                      Original Transcript (Audited)
+                                    </span>
+                                    {originalTranscript.langDetected && (
+                                      <span className="font-data text-[10px] text-[var(--text-muted)]">
+                                        {originalTranscript.langDetected}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="leading-relaxed text-[var(--ink-darkest)]">
+                                    {originalTranscript.transcriptRaw}
+                                  </p>
+                                  <p className="font-data text-[10px] text-[var(--text-muted)]">
+                                    Audited at{' '}
+                                    {new Date(
+                                      originalTranscript.auditedAt * 1000
+                                    ).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </p>
+                                </div>
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : mobileIntake ? (
                     <div className="space-y-1.5 text-[13px]">
                       <p className="font-semibold">Mobile Intake</p>
                       {(mobileIntake.chiefSymptoms?.length ||
@@ -866,12 +1917,12 @@ export default function PatientConsultationPage() {
                         </p>
                       )}
                     </div>
-                  )}
+                  ) : null}
 
                   {missedMedicines.length > 0 && (
                     <div
                       className={
-                        mobileIntake
+                        clinicalBrief || mobileIntake
                           ? 'mt-3 border-t border-[var(--danger)]/20 pt-2.5 text-[13px]'
                           : 'text-[13px]'
                       }
@@ -1101,8 +2152,7 @@ export default function PatientConsultationPage() {
                   >
                     <Mic className="h-3.5 w-3.5 text-[var(--glow)]" aria-hidden="true" />
                     <span>
-                      Voice Confirm:{' '}
-                      {isCommandModeActive ? 'Active' : 'Standby'}
+                      Safety Lock: Tap / Ctrl+Enter
                     </span>
                   </button>
 
@@ -1145,12 +2195,12 @@ export default function PatientConsultationPage() {
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[13px] font-medium text-[var(--on-fathom)]">
                       {isListening
-                        ? 'Listening via browser mic (en-IN) — say "confirm and send" when ready…'
+                        ? 'Listening via browser mic (en-IN) — dictate medicines or say "Vani, change..."'
                         : isSimulating
                           ? 'Simulating dictation & structuring medications…'
                           : combinedTranscript
                             ? 'Dictation captured into structured cards'
-                            : 'Tap microphone for live speech or Simulate Dictation'}
+                            : 'Tap microphone, dictate with Wispr Flow below, or Simulate Dictation'}
                     </span>
                     <span className="font-data shrink-0 text-[12px] text-[var(--glow)]">
                       {isListening ? 'MIC LIVE' : isSimulating ? 'DEMO LIVE' : 'READY'}
@@ -1233,12 +2283,31 @@ export default function PatientConsultationPage() {
                 </div>
               )}
 
-              {/* Live Dictation Transcript Preview */}
+              {/* Voice Lock Blocked Safety Warning (PRD DR-9) */}
+              {voiceLockWarning && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--glow)] bg-black/30 px-3.5 py-2.5 text-[13px] text-[var(--on-fathom)]"
+                >
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--glow)]"
+                      aria-hidden="true"
+                    />
+                    <span>{voiceLockWarning}</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Dictation & Wispr Flow Textarea */}
               <div className="mt-5 rounded-[12px] border border-[var(--on-fathom)]/15 bg-black/20 p-4">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <p className="overline-label text-[var(--on-fathom)]/70">
-                    Live Transcript Preview
-                  </p>
+                  <label
+                    htmlFor="wispr-dictation-textarea"
+                    className="overline-label text-[var(--on-fathom)]/70"
+                  >
+                    Live Transcript &amp; Wispr Flow Box
+                  </label>
                   {(combinedTranscript || interimTranscript) && (
                     <button
                       type="button"
@@ -1249,44 +2318,55 @@ export default function PatientConsultationPage() {
                     </button>
                   )}
                 </div>
-                <p
+                <textarea
+                  id="wispr-dictation-textarea"
+                  data-testid="dictation-textarea"
+                  ref={dictationTextareaRef}
+                  rows={2}
+                  value={isSimulating ? simTranscript : dictationText || voiceTranscript}
+                  onChange={(e) => scheduleDictationProcessing(e.target.value)}
+                  placeholder="Dictate with Wispr Flow or type medicines (e.g. Paracetamol 500mg 1-0-1 after food 5 days) or say 'Vani, change paracetamol to 3 days'…"
                   aria-live="polite"
-                  className="min-h-[44px] text-[14px] leading-relaxed text-[var(--on-fathom)]"
-                >
-                  {combinedTranscript || interimTranscript ? (
-                    <>
-                      {combinedTranscript}
-                      {interimTranscript ? (
-                        <span className="italic text-[var(--on-fathom)]/75">
-                          {combinedTranscript ? ' ' : ''}
-                          {interimTranscript}
+                  className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-[var(--on-fathom)] placeholder:text-[var(--on-fathom)]/55 focus:outline-none"
+                />
+                {interimTranscript ? (
+                  <p className="mt-1 text-[13px] italic text-[var(--on-fathom)]/75">
+                    {interimTranscript}
+                  </p>
+                ) : null}
+                {(diffChip || editError) && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--on-fathom)]/15 pt-2.5 text-[12px]">
+                    {diffChip ? (
+                      <>
+                        <span className="inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--glow)]/45 bg-[var(--glow)]/15 px-2.5 py-0.5 font-medium text-[var(--on-fathom)]">
+                          {diffChip.summary}
                         </span>
-                      ) : null}
-                    </>
-                  ) : (
-                    <span className="text-[var(--on-fathom)]/65">
-                      Dictated voice notes will stream here and automatically populate
-                      medication cards below…
-                    </span>
-                  )}
-                </p>
+                        {undoSnapshot && (
+                          <button
+                            type="button"
+                            onClick={handleUndoSpokenEdit}
+                            className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--on-fathom)]/30 px-2.5 py-1 text-[11px] font-medium text-[var(--on-fathom)] hover:bg-[var(--on-fathom)]/10"
+                          >
+                            <Undo2 className="h-3 w-3" aria-hidden="true" />
+                            Undo
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[var(--glow)]">{editError}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {isCommandModeActive && (
                 <p className="mt-3 text-[12px] text-[var(--on-fathom)]/75">
-                  Voice command ready: say{' '}
+                  Spoken edit ready: say{' '}
                   <span className="font-semibold text-[var(--glow)]">
-                    “confirm and send”
-                  </span>
-                  ,{' '}
-                  <span className="font-semibold text-[var(--glow)]">
-                    “approve and send”
-                  </span>
-                  , or{' '}
-                  <span className="font-semibold text-[var(--glow)]">
-                    “send prescription”
+                    “Vani, change paracetamol to 3 days”
                   </span>{' '}
-                  to dispatch.
+                  or press <span className="font-semibold text-[var(--glow)]">Ctrl+Enter</span>{' '}
+                  to lock prescription.
                 </p>
               )}
             </section>
@@ -1333,6 +2413,16 @@ export default function PatientConsultationPage() {
                     const dosageSuggestions = getDosageSuggestions(
                       item.medicineName
                     );
+                    const parserCard = item.medicineName.trim()
+                      ? parserValidation.cards.find(
+                          (card) =>
+                            card.drugName.toLowerCase() ===
+                              item.medicineName.trim().toLowerCase() ||
+                            card.rawSegment
+                              .toLowerCase()
+                              .includes(item.medicineName.trim().toLowerCase())
+                        )
+                      : undefined;
 
                     return (
                       <div
@@ -1574,6 +2664,81 @@ export default function PatientConsultationPage() {
                             </div>
                           </div>
                         )}
+
+                        {/* Parser Dictionary Suggestions / Safety Errors & Warnings */}
+                        {parserCard &&
+                          (parserCard.errors.length > 0 ||
+                            parserCard.suggestions.length > 0 ||
+                            parserCard.warnings.length > 0) && (
+                            <div
+                              role="status"
+                              className={`mt-3 rounded-[8px] border p-3 text-[12px] ${
+                                parserCard.errors.length > 0
+                                  ? 'border-[var(--danger)]/30 bg-[var(--danger-bg)] text-[var(--danger)]'
+                                  : 'border-[var(--warning)]/25 bg-[var(--warning-bg)] text-[var(--warning)]'
+                              }`}
+                            >
+                              {parserCard.errors.map((errMsg, eIdx) => (
+                                <p key={`err-${eIdx}`} className="font-semibold">
+                                  {errMsg}
+                                </p>
+                              ))}
+                              {parserCard.warnings.map((warn, wIdx) => (
+                                <p key={`warn-${wIdx}`} className="font-medium">
+                                  {warn}
+                                </p>
+                              ))}
+                              {parserCard.drugId &&
+                                parserCard.warnings.some((w) =>
+                                  w.startsWith('Duplicate drug')
+                                ) && (
+                                  <div className="mt-2 flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setAcknowledgedDuplicateDrugIds(
+                                          (prev) => ({
+                                            ...prev,
+                                            [parserCard.drugId!]:
+                                              !prev[parserCard.drugId!],
+                                          })
+                                        )
+                                      }
+                                      className="btn-transition rounded-[12px] border border-[var(--border)] bg-[var(--white)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--brand)]"
+                                    >
+                                      {acknowledgedDuplicateDrugIds[
+                                        parserCard.drugId
+                                      ]
+                                        ? 'Duplicate Acknowledged'
+                                        : 'Acknowledge Duplicate'}
+                                    </button>
+                                  </div>
+                                )}
+                              {parserCard.suggestions.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium">
+                                    Dictionary match:
+                                  </span>
+                                  {parserCard.suggestions.map((sug) => (
+                                    <button
+                                      key={sug.drugId}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateItem(
+                                          item.id,
+                                          'medicineName',
+                                          sug.genericName
+                                        )
+                                      }
+                                      className="btn-transition rounded-[9999px] border border-[var(--border)] bg-[var(--white)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--brand)]"
+                                    >
+                                      {sug.genericName}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                       </div>
                     );
                   })}
@@ -1600,6 +2765,13 @@ export default function PatientConsultationPage() {
                   <span className="inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3 py-1 text-[12px] font-semibold text-[var(--danger)]">
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                     {analysis.unresolvedAllergies} Allergy Conflict
+                  </span>
+                ) : analysis.namedItemCount > 0 &&
+                  (parserValidation.hasRedFlags ||
+                    parserValidation.rxItems.length === 0) ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--danger)]/30 bg-[var(--danger-bg)] px-3 py-1 text-[12px] font-semibold text-[var(--danger)]">
+                    <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                    Validation Red Flag
                   </span>
                 ) : analysis.ambiguityCount > 0 ? (
                   <span className="inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--warning)]/25 bg-[var(--warning-bg)] px-3 py-1 text-[12px] font-semibold text-[var(--warning)]">
@@ -1640,11 +2812,52 @@ export default function PatientConsultationPage() {
                 </p>
               )}
 
+              {lockError && (
+                <div
+                  role="alert"
+                  className="no-print mt-4 flex items-center gap-2 rounded-[8px] border border-[var(--danger)]/35 bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--danger)]"
+                >
+                  <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{lockError}</span>
+                </div>
+              )}
+
+              {lockedRxSummary && (
+                <div
+                  data-testid="locked-summary-400"
+                  role="status"
+                  className="no-print mt-4 rounded-[12px] border border-[var(--border-soft)] bg-[var(--success-bg)] p-4 text-[var(--ink)]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[var(--success)]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="text-[13px] font-semibold">
+                        Prescription v{lockedRxSummary.version} Locked · Deterministic Summary
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-data rounded-[4px] border border-[var(--border-soft)] bg-[var(--white)] px-2 py-0.5 text-[11px] text-[var(--ink)]">
+                        {lockedRxSummary.summarySource} · {lockedRxSummary.summary400.length}/400 chars
+                      </span>
+                      <Link
+                        href="/"
+                        className="btn-transition rounded-[8px] border border-[var(--border)] bg-[var(--white)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--brand)]"
+                      >
+                        Back to Queue
+                      </Link>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[13px] leading-relaxed text-[var(--ink-darkest)]">
+                    {lockedRxSummary.summary400}
+                  </p>
+                </div>
+              )}
+
               <div className="mt-5 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center print:mt-0 print:block">
                 <p className="no-print text-[13px] text-[var(--text-muted)]">
                   {analysis.unresolvedAllergies > 0
                     ? 'Resolve or override the flagged allergy conflict above before sending.'
-                    : `Confirming will send this prescription to ${patient.name} and mark their visit Done.`}
+                    : `Confirming (click or Ctrl+Enter) will lock & send this prescription to ${patient.name}.`}
                 </p>
 
                 <div className="flex flex-wrap items-center justify-end gap-3 print:block">
@@ -1652,12 +2865,13 @@ export default function PatientConsultationPage() {
 
                   <button
                     type="button"
+                    data-testid="manual-lock-button"
                     disabled={!canApprove}
-                    onClick={handleApproveAndSend}
+                    onClick={() => void handleApproveAndSend('tap')}
                     className="no-print btn-transition inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--brand)] px-6 text-[15px] font-semibold text-[var(--on-brand)] hover:bg-[var(--brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
-                    Approve &amp; Send to Patient
+                    {isLocking ? 'Locking…' : 'Approve & Send to Patient'}
                   </button>
                 </div>
               </div>

@@ -1,0 +1,258 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: smoke.spec.ts >> Patient & Doctor coordinated smoke flow: consent -> intake chip confirm/edit/retry -> live confirming -> 3 meds dictate & Vani edit -> lock -> teach-back
+- Location: tests\e2e\smoke.spec.ts:311:1
+
+# Error details
+
+```
+Test timeout of 90000ms exceeded.
+```
+
+# Page snapshot
+
+```yaml
+- generic [active] [ref=f1e1]:
+  - alert [ref=f1e2]
+  - generic [ref=f1e3]:
+    - banner [ref=f1e4]:
+      - generic [ref=f1e5]:
+        - generic [ref=f1e6]:
+          - link "Back to Queue" [ref=f1e7] [cursor=pointer]:
+            - /url: /
+          - generic [ref=f1e10]: "Queue #DC · 11:52 PM"
+        - generic [ref=f1e11]:
+          - generic [ref=f1e12]: sess_c8758de986c060dc
+          - link "Patient Mobile" [ref=f1e13] [cursor=pointer]:
+            - /url: http://127.0.0.1/?s=sess_c8758de986c060dc&token=pat_4cdbe130d0467620625b
+          - generic [ref=f1e16]: In Consult
+    - main [ref=f1e22]:
+      - generic [ref=f1e23]:
+        - complementary "Patient clinical context" [ref=f1e24]:
+          - generic [ref=f1e27]:
+            - img "Meera Deshmukh avatar" [ref=f1e28]:
+              - generic [ref=f1e29]: ME
+            - generic [ref=f1e30]:
+              - heading "Meera Deshmukh" [level=1] [ref=f1e31]
+              - paragraph [ref=f1e32]: 35 yrs · Other · clinic_demo_pune
+          - generic [ref=f1e33]:
+            - region "Allergies and chronic conditions" [ref=f1e34]:
+              - paragraph [ref=f1e40]: No Known Drug Allergies (NKDA)
+            - region "Patient mobile feedback" [ref=f1e41]:
+              - generic [ref=f1e42]:
+                - heading "Patient Mobile Sync" [level=2] [ref=f1e46]
+                - generic [ref=f1e47]:
+                  - generic [ref=f1e48]: edited
+                  - generic [ref=f1e49]: Teach-Back Passed
+              - generic [ref=f1e50]:
+                - generic [ref=f1e51]:
+                  - generic [ref=f1e52]:
+                    - generic [ref=f1e53]: Patient Brief (Marathi)
+                    - generic [ref=f1e54]: rules-short
+                  - paragraph [ref=f1e55]: ३ दिवसांपासून ताप आहे. सोबत खोकला, सर्दी आहे.
+                - paragraph [ref=f1e56]: English translation unavailable
+                - generic [ref=f1e57]:
+                  - generic [ref=f1e58]: "Complaint: ताप: ताप"
+                  - generic [ref=f1e60]: "Duration: ३ दिवस: ३ दिवस"
+                  - generic [ref=f1e62]: "Associated: खोकला: खोकला"
+                  - generic [ref=f1e64]: "Associated: सर्दी: सर्दी"
+                - button "Show Original" [ref=f1e67]
+              - generic [ref=f1e68]:
+                - paragraph [ref=f1e69]: Teach-Back Check
+                - list [ref=f1e70]:
+                  - listitem [ref=f1e71]:
+                    - generic [ref=f1e72]: Paracetamol
+                    - generic [ref=f1e73]: Understood
+                  - listitem [ref=f1e74]:
+                    - generic [ref=f1e75]: Cetirizine
+                    - generic [ref=f1e76]: Understood
+            - region "Today's chief complaint" [ref=f1e77]:
+              - generic [ref=f1e78]:
+                - heading "Today’s Chief Complaint" [level=2] [ref=f1e79]
+                - generic [ref=f1e80]: "Onset: ३ दिवस"
+              - paragraph [ref=f1e81]: ताप
+              - blockquote [ref=f1e82]:
+                - generic [ref=f1e83]: Patient Note (Marathi)
+                - text: “३ दिवसांपासून ताप आहे. सोबत खोकला, सर्दी आहे.”
+              - generic [ref=f1e84]:
+                - generic [ref=f1e85]:
+                  - generic [ref=f1e86]: Blood Pressure
+                  - text: —
+                - generic [ref=f1e87]:
+                  - generic [ref=f1e88]: Pulse
+                  - text: —
+                - generic [ref=f1e89]:
+                  - generic [ref=f1e90]: Temperature
+                  - text: —
+                - generic [ref=f1e91]:
+                  - generic [ref=f1e92]: SpO₂
+                  - text: —
+            - region "Last visit summary" [ref=f1e93]:
+              - generic [ref=f1e94]:
+                - heading "Last Visit Summary" [level=2] [ref=f1e95]
+                - generic [ref=f1e96]: Current Session
+              - paragraph [ref=f1e97]: Active Worker Session
+              - paragraph [ref=f1e98]: "Translation unavailable: ताप | Duration: ३ दिवस | Fever: yes | Allergies/Meds (patient-reported, unverified): none reported"
+            - region "Previous prescription" [ref=f1e99]:
+              - generic [ref=f1e100]:
+                - heading "Previous Prescription" [level=2] [ref=f1e101]
+                - button "Copy to Current Rx" [ref=f1e102]
+              - list
+        - generic [ref=f1e106]:
+          - region "Voice Agent Console" [ref=f1e107]:
+            - generic [ref=f1e108]:
+              - generic [ref=f1e109]:
+                - paragraph [ref=f1e110]: Ambient Voice Agent
+                - heading "Dictate Clinical Rx" [level=2] [ref=f1e111]
+              - generic [ref=f1e112]:
+                - 'button "Safety Lock: Tap / Ctrl+Enter" [ref=f1e113]'
+                - button "Simulate Dictation" [ref=f1e118]
+            - generic [ref=f1e121]:
+              - button "Start live voice dictation" [ref=f1e122]
+              - generic [ref=f1e127]:
+                - generic [ref=f1e128]: Dictation captured into structured cards
+                - generic [ref=f1e129]: READY
+            - generic [ref=f1e149]:
+              - generic [ref=f1e150]:
+                - generic [ref=f1e151]: Live Transcript & Wispr Flow Box
+                - button "Clear" [ref=f1e152]
+              - textbox "Live Transcript & Wispr Flow Box" [ref=f1e153]:
+                - /placeholder: Dictate with Wispr Flow or type medicines (e.g. Paracetamol 500mg 1-0-1 after food 5 days) or say 'Vani, change paracetamol to 3 days'…
+                - text: Vani, change paracetamol to 3 days
+              - generic [ref=f1e154]:
+                - generic [ref=f1e155]: "days: 5 → 3d"
+                - button "Undo" [ref=f1e156]
+            - paragraph [ref=f1e160]: "Spoken edit ready: say “Vani, change paracetamol to 3 days” or press Ctrl+Enter to lock prescription."
+          - region "Structured prescription builder" [ref=f1e161]:
+            - generic [ref=f1e162]:
+              - generic [ref=f1e163]:
+                - heading "Prescription Builder" [level=2] [ref=f1e164]
+                - paragraph [ref=f1e165]: Inline agent cross-checks appear only for allergy conflicts or missing fields.
+              - button "Add Medication" [ref=f1e166]
+            - generic [ref=f1e168]:
+              - generic [ref=f1e169]:
+                - generic [ref=f1e170]:
+                  - generic [ref=f1e171]: "Medication #1"
+                  - button "Remove Paracetamol" [ref=f1e172]: Remove
+                - generic [ref=f1e176]:
+                  - generic [ref=f1e177]:
+                    - generic [ref=f1e178]: Medicine Name
+                    - textbox "Medicine Name" [ref=f1e179]:
+                      - /placeholder: e.g., Azithromycin
+                      - text: Paracetamol
+                  - generic [ref=f1e180]:
+                    - generic [ref=f1e181]: Dosage
+                    - textbox "Dosage" [ref=f1e182]:
+                      - /placeholder: e.g., 500 mg
+                      - text: 500mg
+                  - generic [ref=f1e183]:
+                    - generic [ref=f1e184]: Frequency
+                    - textbox "Frequency" [ref=f1e185]:
+                      - /placeholder: e.g., 1-0-1
+                      - text: 1-0-1
+                  - generic [ref=f1e186]:
+                    - generic [ref=f1e187]: Duration
+                    - textbox "Duration" [ref=f1e188]:
+                      - /placeholder: e.g., 5 days
+                      - text: 3 days
+                  - generic [ref=f1e189]:
+                    - generic [ref=f1e190]: Special Notes
+                    - textbox "Special Notes" [ref=f1e191]:
+                      - /placeholder: e.g., After meals
+                      - text: After food
+              - generic [ref=f1e192]:
+                - generic [ref=f1e193]:
+                  - generic [ref=f1e194]: "Medication #2"
+                  - button "Remove Cetirizine" [ref=f1e195]: Remove
+                - generic [ref=f1e199]:
+                  - generic [ref=f1e200]:
+                    - generic [ref=f1e201]: Medicine Name
+                    - textbox "Medicine Name" [ref=f1e202]:
+                      - /placeholder: e.g., Azithromycin
+                      - text: Cetirizine
+                  - generic [ref=f1e203]:
+                    - generic [ref=f1e204]: Dosage
+                    - textbox "Dosage" [ref=f1e205]:
+                      - /placeholder: e.g., 500 mg
+                      - text: 10mg
+                  - generic [ref=f1e206]:
+                    - generic [ref=f1e207]: Frequency
+                    - textbox "Frequency" [ref=f1e208]:
+                      - /placeholder: e.g., 1-0-1
+                      - text: 0-0-1
+                  - generic [ref=f1e209]:
+                    - generic [ref=f1e210]: Duration
+                    - textbox "Duration" [ref=f1e211]:
+                      - /placeholder: e.g., 5 days
+                      - text: 5 days
+                  - generic [ref=f1e212]:
+                    - generic [ref=f1e213]: Special Notes
+                    - textbox "Special Notes" [ref=f1e214]:
+                      - /placeholder: e.g., After meals
+                      - text: After food
+              - generic [ref=f1e215]:
+                - generic [ref=f1e216]:
+                  - generic [ref=f1e217]: "Medication #3"
+                  - button "Remove Azithromycin" [ref=f1e218]: Remove
+                - generic [ref=f1e222]:
+                  - generic [ref=f1e223]:
+                    - generic [ref=f1e224]: Medicine Name
+                    - textbox "Medicine Name" [ref=f1e225]:
+                      - /placeholder: e.g., Azithromycin
+                      - text: Azithromycin
+                  - generic [ref=f1e226]:
+                    - generic [ref=f1e227]: Dosage
+                    - textbox "Dosage" [ref=f1e228]:
+                      - /placeholder: e.g., 500 mg
+                      - text: 500mg
+                  - generic [ref=f1e229]:
+                    - generic [ref=f1e230]: Frequency
+                    - textbox "Frequency" [ref=f1e231]:
+                      - /placeholder: e.g., 1-0-1
+                      - text: 1-0-0
+                  - generic [ref=f1e232]:
+                    - generic [ref=f1e233]: Duration
+                    - textbox "Duration" [ref=f1e234]:
+                      - /placeholder: e.g., 5 days
+                      - text: 3 days
+                  - generic [ref=f1e235]:
+                    - generic [ref=f1e236]: Special Notes
+                    - textbox "Special Notes" [ref=f1e237]:
+                      - /placeholder: e.g., After meals
+                      - text: After food
+          - region "Verify before sending" [ref=f1e238]:
+            - generic [ref=f1e239]:
+              - generic [ref=f1e240]:
+                - paragraph [ref=f1e241]: Final Verification Gate
+                - heading "Verify Before Sending" [level=2] [ref=f1e242]
+              - generic [ref=f1e243]: Cross-Check Passed
+            - list [ref=f1e247]:
+              - listitem [ref=f1e248]:
+                - generic [ref=f1e249]: Paracetamol · 500mg
+                - generic [ref=f1e250]: 1-0-1 · 3 days
+              - listitem [ref=f1e251]:
+                - generic [ref=f1e252]: Cetirizine · 10mg
+                - generic [ref=f1e253]: 0-0-1 · 5 days
+              - listitem [ref=f1e254]:
+                - generic [ref=f1e255]: Azithromycin · 500mg
+                - generic [ref=f1e256]: 1-0-0 · 3 days
+            - status [ref=f1e257]:
+              - generic [ref=f1e258]:
+                - generic [ref=f1e259]: Prescription v1 Locked · Deterministic Summary
+                - generic [ref=f1e264]:
+                  - generic [ref=f1e265]: deterministic · 134/400 chars
+                  - link "Back to Queue" [ref=f1e266] [cursor=pointer]:
+                    - /url: /
+              - paragraph [ref=f1e267]: "Paracetamol 500mg tablet: M-N, after food, 5d; Cetirizine 10mg tablet: N, after food, 5d; Azithromycin 500mg tablet: M, after food, 3d"
+            - generic [ref=f1e268]:
+              - paragraph [ref=f1e269]: Confirming (click or Ctrl+Enter) will lock & send this prescription to Meera Deshmukh.
+              - generic [ref=f1e270]:
+                - button "Print / Save PDF" [ref=f1e271]
+                - button "Approve & Send to Patient" [ref=f1e277]
+```

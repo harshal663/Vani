@@ -1,8 +1,44 @@
+// purpose: Patient PWA domain types for consultation flow, intake funnel chips, Rx, and teach-back.
+import type {
+  BriefBadge,
+  ClinicalBrief,
+  ConfirmDecision,
+  IntakeChip,
+  IntakeChipKind,
+  IntakeEditAction,
+  IntakeFields,
+  IntakeState,
+  LangCode,
+  RefineFidelityCheck,
+  RefineSource,
+  ShortLangCode,
+  TemplateLibrary,
+  TranslateStatus,
+} from "@vani/schema";
+
+export type {
+  BriefBadge,
+  ClinicalBrief,
+  ConfirmDecision,
+  IntakeChip,
+  IntakeChipKind,
+  IntakeEditAction,
+  IntakeFields,
+  IntakeState,
+  LangCode,
+  RefineFidelityCheck,
+  RefineSource,
+  ShortLangCode,
+  TemplateLibrary,
+  TranslateStatus,
+};
+
 export type SessionState =
   | "consent"
   | "intake_chief"
   | "intake_q1"
   | "intake_q2"
+  | "intake_confirm"
   | "waiting"
   | "care_plan"
   | "teachback"
@@ -22,15 +58,33 @@ export type FoodRelation = "after" | "before" | "empty" | "with";
 
 export type MedForm = "tablet" | "capsule" | "syrup";
 
+export type SchemaMedForm =
+  | "tablet"
+  | "capsule"
+  | "syrup"
+  | "suspension"
+  | "drops"
+  | "inhaler"
+  | "ointment"
+  | "cream"
+  | "gel"
+  | "injection"
+  | "sachet"
+  | "spray";
+
 export interface RxItem {
   id: string;
+  idx?: number;
   drug: string;
   strength: string;
   form: MedForm;
+  rawForm?: SchemaMedForm;
   slots: DoseSlot[];
   food: FoodRelation;
   days: number;
+  daysNullable?: number | null;
   prn?: boolean;
+  marathiText?: string;
 }
 
 export interface RxVersion {
@@ -61,6 +115,22 @@ export interface TeachbackResult {
   lastAnswer?: TeachbackAnswer;
 }
 
+export interface IntakeFunnelDraft {
+  state: IntakeState;
+  rev: number;
+  retries: number;
+  fields: IntakeFields;
+  cleanMr: string;
+  chips: IntakeChip[];
+  urgentFlagCount: number;
+  source: RefineSource;
+  checks: RefineFidelityCheck;
+  translateStatus?: TranslateStatus;
+  badge?: BriefBadge | null;
+  familyAssist: boolean;
+  timedOutFallback?: boolean;
+}
+
 export interface IntakeData {
   chiefTranscript: string;
   chiefSymptoms: string[];
@@ -71,4 +141,10 @@ export interface IntakeData {
   allergy: string | null;
   currentMeds: string | null;
   usedTapFallback: boolean;
+  cleanMr?: string;
+  chips?: IntakeChip[];
+  badge?: BriefBadge | null;
+  familyAssist?: boolean;
+  translateStatus?: TranslateStatus;
+  briefEn?: string | null;
 }

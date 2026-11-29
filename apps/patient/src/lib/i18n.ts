@@ -1,7 +1,33 @@
+// purpose: Patient UI localization bundles (mr/hi/en) with LangCode (mr-IN/hi-IN/en-IN) mapping helpers.
+import type { LangCode, ShortLangCode } from "@vani/schema";
+
 export type Language = "mr" | "hi" | "en";
 
-export function isDevanagari(lang: Language): boolean {
-  return lang === "mr" || lang === "hi";
+export const LANGUAGE_TO_CODE: Record<Language, LangCode> = {
+  mr: "mr-IN",
+  hi: "hi-IN",
+  en: "en-IN",
+};
+
+export function toLangCode(lang: Language | LangCode): LangCode {
+  if (lang === "mr-IN" || lang === "hi-IN" || lang === "en-IN") return lang;
+  return LANGUAGE_TO_CODE[lang];
+}
+
+export function fromLangCode(code: string | null | undefined): Language {
+  if (!code) return "mr";
+  if (code.startsWith("hi")) return "hi";
+  if (code.startsWith("en")) return "en";
+  return "mr";
+}
+
+export function toShortLang(lang: Language | LangCode): ShortLangCode {
+  return fromLangCode(lang);
+}
+
+export function isDevanagari(lang: Language | LangCode): boolean {
+  const short = fromLangCode(lang);
+  return short === "mr" || short === "hi";
 }
 
 export interface TranslationBundle {
@@ -22,6 +48,7 @@ export interface TranslationBundle {
     spokenText: string;
     privacyHeading: string;
     privacyPoints: [string, string, string];
+    dpdpNotice: string;
     agreeBtn: string;
     deletedBanner: string;
   };
@@ -38,6 +65,20 @@ export interface TranslationBundle {
     submitFallbackBtn: string;
     durationLabel: string;
     allergyLabel: string;
+    chipConfirmTitle: string;
+    chipConfirmHint: string;
+    approveAllBtn: string;
+    saveEditsBtn: string;
+    reRecordBtn: string;
+    retriesLeftLabel: string;
+    unconfirmedFallbackNotice: string;
+    continueToDoctorBtn: string;
+    familyAssistLabel: string;
+    addSymptomLabel: string;
+    changeDurationLabel: string;
+    removeChipLabel: string;
+    refiningLabel: string;
+    editedTag: string;
   };
   waiting: {
     sentHeading: string;
@@ -46,6 +87,9 @@ export interface TranslationBundle {
     waitNotice: string;
     liveSyncActive: string;
     demoLockBtn: string;
+    badgeConfirmed: string;
+    badgeEdited: string;
+    badgeUnconfirmed: string;
   };
   carePlan: {
     title: string;
@@ -63,6 +107,7 @@ export interface TranslationBundle {
     deleteModalBody: string;
     cancelBtn: string;
     confirmDeleteBtn: string;
+    audioComingLaterBadge: string;
     foodLabels: {
       after: string;
       before: string;
@@ -123,6 +168,8 @@ export interface TranslationBundle {
     disconnectedMsg: string;
     retryBtn: string;
     loadingLabel: string;
+    textOnlyAudioBadge: string;
+    sessionClosedMsg: string;
   };
 }
 
@@ -150,6 +197,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "माहिती फक्त तुमच्या उपचारासाठी डॉक्टरांशी शेअर केली जाते.",
         "तुम्ही कधीही तुमची सर्व माहिती एका क्लिकवर पुसू शकता.",
       ],
+      dpdpNotice:
+        "DPDP माहिती: तुमचा आवाज मजकुरात रूपांतरित करण्यासाठी Meta Muse STT आणि संक्षिप्त सारांश भाषांतरासाठी Google Cloud Translation वापरले जाऊ शकते. तुमचे नाव किंवा फोन नंबर साठवला जात नाही.",
       agreeBtn: "मान्य आहे, पुढे चला",
       deletedBanner: "तुमची सर्व वैयक्तिक माहिती सुरक्षितपणे पुसली गेली आहे.",
     },
@@ -166,6 +215,22 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       submitFallbackBtn: "निवडलेली माहिती पाठवा",
       durationLabel: "कालावधी",
       allergyLabel: "ॲलर्जी / चालू औषधे",
+      chipConfirmTitle: "डॉक्टरांना पाठवण्यापूर्वी तुमची लक्षणे तपासा",
+      chipConfirmHint:
+        "चुकीचा मुद्दा काढा, कालावधी बदला किंवा बरोबर असल्यास खात्री करा.",
+      approveAllBtn: "सर्व बरोबर आहे, पाठवा",
+      saveEditsBtn: "सुधारलेले पाठवा",
+      reRecordBtn: "पुन्हा रेकॉर्ड करा",
+      retriesLeftLabel: "उरलेले प्रयत्न:",
+      unconfirmedFallbackNotice:
+        "प्रयत्न मर्यादा किंवा वेळ पूर्ण झाली आहे — ही माहिती 'अपुष्ट (unconfirmed)' चिन्हासह डॉक्टरांकडे पाठवली जात आहे.",
+      continueToDoctorBtn: "डॉक्टरांकडे पुढे जा",
+      familyAssistLabel: "कुटुंबीय मदत करत आहेत (Family-assist)",
+      addSymptomLabel: "लक्षण जोडा",
+      changeDurationLabel: "कालावधी बदला",
+      removeChipLabel: "काढा",
+      refiningLabel: "तुमची लक्षणे व्यवस्थित करत आहे...",
+      editedTag: "सुधारित",
     },
     waiting: {
       sentHeading: "तुमची माहिती डॉक्टरांकडे पोहोचली आहे",
@@ -175,6 +240,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       waitNotice: "साधारण प्रतीक्षा वेळ: २ ते ५ मिनिटे",
       liveSyncActive: "डॉक्टर स्क्रीनशी थेट जोडले आहे",
       demoLockBtn: "डेमो: डॉक्टर औषधे लॉक करा",
+      badgeConfirmed: "रुग्णाने पुष्टी केली (Confirmed)",
+      badgeEdited: "सुधारित करून पाठवले (Edited)",
+      badgeUnconfirmed: "अपुष्ट · वेळेची मर्यादा (Unconfirmed)",
     },
     carePlan: {
       title: "तुमची औषधांची योजना",
@@ -193,6 +261,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "तुमची लक्षणे, आवाज नोंदी आणि औषधांची माहिती या डिव्हाइसवरून तात्काळ काढून टाकली जाईल.",
       cancelBtn: "रद्द करा",
       confirmDeleteBtn: "होय, माहिती पुसा",
+      audioComingLaterBadge: "ऑडिओ लवकरच येत आहे (audio coming later)",
       foodLabels: {
         after: "जेवणानंतर",
         before: "जेवणापूर्वी",
@@ -258,6 +327,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       disconnectedMsg: "डॉक्टर सर्व्हरशी संपर्क तुटला आहे.",
       retryBtn: "पुन्हा जोडा",
       loadingLabel: "माहिती तपासत आहे...",
+      textOnlyAudioBadge:
+        "मराठी मजकूर मोड · audio coming later",
+      sessionClosedMsg: "हे सत्र समाप्त झाले आहे किंवा पुसले गेले आहे.",
     },
   },
 
@@ -284,6 +356,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "जानकारी केवल आपके इलाज के लिए डॉक्टर के साथ साझा की जाती है।",
         "आप कभी भी एक क्लिक में अपनी सारी जानकारी मिटा सकते हैं।",
       ],
+      dpdpNotice:
+        "DPDP सूचना: आपकी आवाज़ को टेक्स्ट में बदलने के लिए Meta Muse STT और संक्षिप्त सारांश अनुवाद के लिए Google Cloud Translation का उपयोग हो सकता है। आपका नाम या फ़ोन नंबर सेव नहीं होता।",
       agreeBtn: "सहमत हूँ, आगे बढ़ें",
       deletedBanner: "आपकी सभी व्यक्तिगत जानकारी सुरक्षित रूप से मिटा दी गई है।",
     },
@@ -300,6 +374,22 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       submitFallbackBtn: "चुनी हुई जानकारी भेजें",
       durationLabel: "अवधि",
       allergyLabel: "एलर्जी / चल रही दवाइयाँ",
+      chipConfirmTitle: "डॉक्टर को भेजने से पहले अपने लक्षण जाँचें",
+      chipConfirmHint:
+        "गलत चिप हटाएँ, अवधि बदलें या सही होने पर पुष्टि करें।",
+      approveAllBtn: "सब सही है, भेजें",
+      saveEditsBtn: "सुधार सहेजें और भेजें",
+      reRecordBtn: "फिर से रिकॉर्ड करें",
+      retriesLeftLabel: "बचे हुए प्रयास:",
+      unconfirmedFallbackNotice:
+        "समय या प्रयास सीमा पूरी हुई — यह जानकारी 'अपुष्ट (unconfirmed)' बैज के साथ डॉक्टर को भेजी गई है।",
+      continueToDoctorBtn: "डॉक्टर के पास आगे बढ़ें",
+      familyAssistLabel: "परिवार सहायता मोड (Family-assist)",
+      addSymptomLabel: "लक्षण जोड़ें",
+      changeDurationLabel: "अवधि बदलें",
+      removeChipLabel: "हटाएँ",
+      refiningLabel: "आपकी जानकारी व्यवस्थित की जा रही है...",
+      editedTag: "संशोधित",
     },
     waiting: {
       sentHeading: "आपकी जानकारी डॉक्टर के पास पहुँच गई है",
@@ -309,6 +399,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       waitNotice: "अनुमानित प्रतीक्षा समय: 2 से 5 मिनट",
       liveSyncActive: "डॉक्टर स्क्रीन से लाइव जुड़ा हुआ है",
       demoLockBtn: "डेमो: डॉक्टर दवाई लॉक करें",
+      badgeConfirmed: "मरीज़ द्वारा पुष्ट (Confirmed)",
+      badgeEdited: "सुधार के साथ भेजा (Edited)",
+      badgeUnconfirmed: "अपुष्ट · समय सीमा (Unconfirmed)",
     },
     carePlan: {
       title: "आपकी दवाइयों की योजना",
@@ -327,6 +420,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "आपके लक्षण, आवाज़ की जानकारी और दवाइयों का विवरण इस डिवाइस से तुरंत हटा दिया जाएगा।",
       cancelBtn: "रद्द करें",
       confirmDeleteBtn: "हाँ, डेटा मिटाएँ",
+      audioComingLaterBadge: "ऑडियो जल्द आएगा (audio coming later)",
       foodLabels: {
         after: "खाने के बाद",
         before: "खाने से पहले",
@@ -392,6 +486,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       disconnectedMsg: "डॉक्टर सर्वर से संपर्क टूट गया है।",
       retryBtn: "फिर से जोड़ें",
       loadingLabel: "जानकारी जाँची जा रही है...",
+      textOnlyAudioBadge:
+        "केवल टेक्स्ट मोड · audio coming later",
+      sessionClosedMsg: "यह सत्र समाप्त हो गया है या मिटा दिया गया है।",
     },
   },
 
@@ -418,6 +515,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "Your symptoms are shared only with your treating doctor.",
         "You can erase all of your session data in one tap.",
       ],
+      dpdpNotice:
+        "DPDP Disclosure: Voice transcription may use Meta Muse STT and optional brief translation may use Google Cloud Translation. No patient name or phone number is stored.",
       agreeBtn: "I agree, continue",
       deletedBanner: "All of your personal session data has been safely deleted.",
     },
@@ -435,6 +534,22 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       submitFallbackBtn: "Send selected details",
       durationLabel: "Duration",
       allergyLabel: "Allergies / current meds",
+      chipConfirmTitle: "Review your symptoms before sending",
+      chipConfirmHint:
+        "Remove any wrong item, adjust duration, add a symptom, or confirm to send.",
+      approveAllBtn: "Confirm & send to doctor",
+      saveEditsBtn: "Save edits & send",
+      reRecordBtn: "Re-record",
+      retriesLeftLabel: "Retries left:",
+      unconfirmedFallbackNotice:
+        "Retry limit or confirmation timeout reached — sent to the doctor with an unconfirmed badge.",
+      continueToDoctorBtn: "Continue to waiting room",
+      familyAssistLabel: "Family-assist mode",
+      addSymptomLabel: "Add symptom",
+      changeDurationLabel: "Change duration",
+      removeChipLabel: "Remove",
+      refiningLabel: "Organizing your symptom summary...",
+      editedTag: "Edited",
     },
     waiting: {
       sentHeading: "Your details have reached the doctor",
@@ -444,6 +559,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       waitNotice: "Typical wait time: 2 to 5 minutes",
       liveSyncActive: "Live sync with doctor station active",
       demoLockBtn: "Demo: Lock doctor prescription",
+      badgeConfirmed: "Confirmed by patient",
+      badgeEdited: "Edited & confirmed",
+      badgeUnconfirmed: "Unconfirmed (timeout/retry fallback)",
     },
     carePlan: {
       title: "Your Medicine Plan",
@@ -462,6 +580,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
         "Your symptoms, voice transcripts, and prescription view will be cleared from this device immediately.",
       cancelBtn: "Cancel",
       confirmDeleteBtn: "Yes, delete data",
+      audioComingLaterBadge: "audio coming later",
       foodLabels: {
         after: "After food",
         before: "Before food",
@@ -527,6 +646,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       disconnectedMsg: "Connection to the doctor station was interrupted.",
       retryBtn: "Reconnect",
       loadingLabel: "Checking updates...",
+      textOnlyAudioBadge:
+        "Text-only mode · audio coming later",
+      sessionClosedMsg: "This consultation session has been closed or deleted.",
     },
   },
 };

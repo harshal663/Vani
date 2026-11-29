@@ -13,17 +13,23 @@ node_modules/
 
 # builds
 /.next/
+/.open-next/
+/.turbo/
 /out/
 /build/
 /dist/
 apps/*/.next/
+apps/*/.open-next/
 apps/*/out/
 apps/*/build/
 apps/*/dist/
+packages/*/dist/
 
 # misc
 .DS_Store
 *.pem
+.wrangler/
+.agent-logs/
 
 # debug
 npm-debug.log*
@@ -33,6 +39,8 @@ yarn-error.log*
 
 # env files
 .env*
+!.env.example
+.dev.vars
 .venv/
 Vani/
 

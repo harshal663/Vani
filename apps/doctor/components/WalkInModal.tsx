@@ -1,3 +1,4 @@
+// purpose: Modal form for registering walk-in patients into the outpatient queue.
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -470,6 +471,7 @@ export function WalkInModal({
             </button>
             <button
               type="submit"
+              data-testid="walkin-submit-btn"
               className="btn-transition inline-flex h-11 items-center gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--brand)] px-5 text-[14px] font-medium text-[var(--on-brand)] hover:bg-[var(--brand-hover)]"
             >
               <UserPlus className="h-4 w-4 shrink-0" aria-hidden={true} />

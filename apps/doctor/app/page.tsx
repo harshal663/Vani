@@ -1,3 +1,4 @@
+// purpose: Doctor outpatient queue page with live intake confirmation badges and walk-in registration.
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useQueue } from '@/context/QueueContext';
 import { PatientRecord } from '@/lib/mockPatients';
-import { FollowUpBadge, StatusBadge } from '@/components/StatusBadge';
+import { FollowUpBadge, PatientConfirmingBadge, StatusBadge } from '@/components/StatusBadge';
 import { PatientAvatar } from '@/components/PatientAvatar';
 import { SyncBanner } from '@/components/SyncBanner';
 import { QueueFilter, QueueToolbar } from '@/components/QueueToolbar';
@@ -38,6 +39,7 @@ export default function PatientQueueDashboard() {
   const {
     patients,
     teachbackStatusById,
+    intakeStatusById,
     syncError,
     isHydrated,
     updatePatientStatus,
@@ -201,10 +203,15 @@ export default function PatientQueueDashboard() {
     const isConfirming = Boolean(confirmingIds[patient.id]);
     const needsFollowUp =
       teachbackStatusById[patient.id]?.status === 'needs_followup';
+    const intakeStatus = intakeStatusById[patient.id];
+    const isPatientConfirming =
+      intakeStatus?.state === 'awaiting_confirm' ||
+      intakeStatus?.state === 'refined';
 
     return (
       <motion.div
         key={patient.id}
+        data-testid={`patient-row-${patient.id}`}
         layout={prefersReducedMotion ? false : 'position'}
         layoutId={prefersReducedMotion ? undefined : `patient-row-${patient.id}`}
         initial={{ opacity: 0 }}
@@ -313,6 +320,9 @@ export default function PatientQueueDashboard() {
             <>
               <div className="flex flex-wrap items-center gap-1.5">
                 {needsFollowUp && <FollowUpBadge />}
+                {isPatientConfirming && (
+                  <PatientConfirmingBadge message={intakeStatus?.message} />
+                )}
                 <StatusBadge status={patient.status} />
               </div>
               <div className="flex items-center gap-1.5">
@@ -487,11 +497,23 @@ export default function PatientQueueDashboard() {
                 {allCompletedCount}
               </span>
             </span>
+            <Link
+              href="/dashboard"
+              className="btn-transition inline-flex items-center rounded-[12px] border border-[var(--border-soft)] bg-[var(--white)] px-3 py-1 text-[12px] font-medium text-[var(--ink)] hover:border-[var(--border)] hover:bg-[var(--canvas-deep)]"
+            >
+              Metrics
+            </Link>
+            <Link
+              href="/login"
+              className="btn-transition inline-flex items-center rounded-[12px] border border-[var(--border-soft)] bg-transparent px-3 py-1 text-[12px] font-medium text-[var(--ink)] hover:border-[var(--border)] hover:bg-[var(--canvas-deep)]"
+            >
+              Clinic Auth
+            </Link>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1280px] px-6 py-8 md:py-10">
+      <main data-testid="patient-queue" className="mx-auto max-w-[1280px] px-6 py-8 md:py-10">
         {syncError && (
           <div className="mb-6">
             <SyncBanner onRefresh={() => void refreshSync()} />

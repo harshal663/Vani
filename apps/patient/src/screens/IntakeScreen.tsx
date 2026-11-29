@@ -1,3 +1,4 @@
+// purpose: Patient symptom intake screen supporting 3-step voice capture, tap fallback, and interactive chip confirmation.
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -11,7 +12,15 @@ import {
   VolumeX,
   Wind,
 } from "lucide-react";
-import type { IntakeData, SessionState, VoiceState } from "../types/vani.ts";
+import type {
+  ConfirmDecision,
+  IntakeData,
+  IntakeEditAction,
+  IntakeFunnelDraft,
+  SessionState,
+  TemplateLibrary,
+  VoiceState,
+} from "../types/vani.ts";
 import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
 import {
   DURATION_CHIPS,
@@ -21,13 +30,25 @@ import {
   extractQ2Details,
   toMarathiDigits,
 } from "../lib/marathiTemplates.ts";
-import { TranscriptConfirmCard } from "../components/TranscriptConfirmCard.tsx";
+import {
+  ChipConfirmCard,
+  TranscriptConfirmCard,
+} from "../components/TranscriptConfirmCard.tsx";
+import { SkeletonLoader } from "../components/SkeletonLoader.tsx";
 import { VoiceDock } from "../components/VoiceDock.tsx";
 
 interface IntakeScreenProps {
   lang: Language;
-  stage: Extract<SessionState, "intake_chief" | "intake_q1" | "intake_q2">;
+  stage: Extract<
+    SessionState,
+    "intake_chief" | "intake_q1" | "intake_q2" | "intake_confirm"
+  >;
   intake: IntakeData;
+  funnelDraft: IntakeFunnelDraft | null;
+  pendingEdits: IntakeEditAction[];
+  templateLibrary: TemplateLibrary | null;
+  isRefining: boolean;
+  isConfirmingFunnel: boolean;
   voiceState: VoiceState;
   elapsedSec: number;
   audioLevel: number;
@@ -43,7 +64,11 @@ interface IntakeScreenProps {
   onCancelListening: () => void;
   onRetryTranscript: () => void;
   onConfirmStep: (updated: Partial<IntakeData>, nextStage: SessionState) => void;
-  onCompleteTapFallback: (updated: Partial<IntakeData>) => void;
+  onFinalizeToRefine: (updated: Partial<IntakeData>) => void;
+  onApplyChipEdit: (edit: IntakeEditAction) => void;
+  onToggleFamilyAssist: (enabled: boolean) => void;
+  onConfirmFunnel: (decision: ConfirmDecision) => void;
+  onContinueUnconfirmed: () => void;
 }
 
 const SYMPTOM_LABEL_MAP: Record<Language, Record<string, string>> = {
@@ -113,6 +138,11 @@ export function IntakeScreen({
   lang,
   stage,
   intake,
+  funnelDraft,
+  pendingEdits,
+  templateLibrary,
+  isRefining,
+  isConfirmingFunnel,
   voiceState,
   elapsedSec,
   audioLevel,
@@ -128,7 +158,11 @@ export function IntakeScreen({
   onCancelListening,
   onRetryTranscript,
   onConfirmStep,
-  onCompleteTapFallback,
+  onFinalizeToRefine,
+  onApplyChipEdit,
+  onToggleFamilyAssist,
+  onConfirmFunnel,
+  onContinueUnconfirmed,
 }: IntakeScreenProps) {
   const t = TRANSLATIONS[lang].intake;
   const consentT = TRANSLATIONS[lang].consent;
@@ -155,7 +189,9 @@ export function IntakeScreen({
       ? t.chiefPrompt
       : stage === "intake_q1"
         ? t.q1Prompt
-        : t.q2Prompt;
+        : stage === "intake_q2"
+          ? t.q2Prompt
+          : t.chipConfirmTitle;
 
   const mockDefault =
     stage === "intake_chief"
@@ -183,7 +219,11 @@ export function IntakeScreen({
   }, [speechAvailable]);
 
   useEffect(() => {
-    if (speechAvailable) {
+    if (stage === "intake_confirm") {
+      if (speechAvailable && funnelDraft?.cleanMr) {
+        onSpeak(funnelDraft.cleanMr);
+      }
+    } else if (speechAvailable) {
       onSpeak(promptText);
     }
     return () => {
@@ -232,14 +272,11 @@ export function IntakeScreen({
 
     const q2 = extractQ2Details(text);
     const noneLabel = lang === "mr" ? "नाही" : lang === "hi" ? "नहीं" : "None";
-    onConfirmStep(
-      {
-        q2Transcript: text,
-        allergy: q2.allergy ?? noneLabel,
-        currentMeds: q2.currentMeds ?? noneLabel,
-      },
-      "waiting"
-    );
+    onFinalizeToRefine({
+      q2Transcript: text,
+      allergy: q2.allergy ?? noneLabel,
+      currentMeds: q2.currentMeds ?? noneLabel,
+    });
   };
 
   const handleTapSubmit = () => {
@@ -253,7 +290,7 @@ export function IntakeScreen({
       selectedSymptoms.includes(opt.labelMr)
     ).map((opt) => SYMPTOM_LABEL_MAP[lang][opt.id]);
 
-    onCompleteTapFallback({
+    onFinalizeToRefine({
       chiefSymptoms: selectedSymptoms,
       chiefTranscript:
         localizedSymptomNames.length > 0
@@ -266,6 +303,51 @@ export function IntakeScreen({
     });
   };
 
+  if (stage === "intake_confirm") {
+    const durationPresets =
+      templateLibrary?.durationPresets ?? DURATION_CHIPS_BY_LANG[lang];
+    const presetSymptoms =
+      templateLibrary?.presetSymptoms ??
+      SYMPTOM_OPTIONS.map((opt) => SYMPTOM_LABEL_MAP[lang][opt.id]);
+
+    return (
+      <main className="main-stage" data-testid="intake-confirm-screen">
+        {isRefining || !funnelDraft ? (
+          <SkeletonLoader label={t.refiningLabel} />
+        ) : (
+          <ChipConfirmCard
+            lang={lang}
+            cleanMr={funnelDraft.cleanMr}
+            chips={funnelDraft.chips}
+            retries={funnelDraft.retries}
+            hasEdits={pendingEdits.length > 0}
+            familyAssist={funnelDraft.familyAssist}
+            timedOutFallback={funnelDraft.timedOutFallback}
+            isSubmitting={isConfirmingFunnel}
+            durationPresets={durationPresets}
+            presetSymptoms={presetSymptoms}
+            onReplay={() => onSpeak(funnelDraft.cleanMr)}
+            onRemoveChip={(chipId) =>
+              onApplyChipEdit({ op: "remove_chip", chipId })
+            }
+            onSelectDuration={(durationText) =>
+              onApplyChipEdit({ op: "set_duration", durationText })
+            }
+            onAddSymptom={(value) =>
+              onApplyChipEdit({ op: "add_symptom", value, kind: "associated" })
+            }
+            onToggleFamilyAssist={onToggleFamilyAssist}
+            onApprove={() =>
+              onConfirmFunnel(pendingEdits.length > 0 ? "edit" : "approve")
+            }
+            onReject={() => onConfirmFunnel("reject")}
+            onContinueUnconfirmed={onContinueUnconfirmed}
+          />
+        )}
+      </main>
+    );
+  }
+
   const stepNumRaw = stage === "intake_chief" ? "1 / 3" : stage === "intake_q1" ? "2 / 3" : "3 / 3";
   const stepNum = lang === "mr" ? toMarathiDigits(stepNumRaw) : stepNumRaw;
   const durationChips = DURATION_CHIPS_BY_LANG[lang];
@@ -273,7 +355,7 @@ export function IntakeScreen({
 
   return (
     <>
-      <main className="main-stage">
+      <main className="main-stage" data-testid="intake-screen">
         <div
           style={{
             display: "flex",
@@ -344,6 +426,7 @@ export function IntakeScreen({
           <TranscriptConfirmCard
             transcript={capturedTranscript}
             label={t.confirmTitle}
+            lang={lang}
             onReplay={() => onSpeak(capturedTranscript)}
             onRetry={onRetryTranscript}
             onConfirm={handleConfirmVoice}
@@ -353,6 +436,7 @@ export function IntakeScreen({
         {tapFallbackOpen && (
           <section
             className="paper-card"
+            data-testid="tap-fallback-card"
             aria-label={t.tapFallbackTitle}
             style={{ display: "flex", flexDirection: "column", gap: "16px" }}
           >
@@ -373,6 +457,7 @@ export function IntakeScreen({
                   <button
                     key={opt.id}
                     type="button"
+                    data-testid={`symptom-opt-${opt.id}`}
                     className={`symptom-card${selected ? " is-selected" : ""}`}
                     aria-pressed={selected}
                     onClick={() => toggleSymptom(opt.labelMr)}
@@ -404,6 +489,7 @@ export function IntakeScreen({
                     <button
                       key={chip}
                       type="button"
+                      data-testid={`duration-chip-${idx}`}
                       className={`choice-chip${active ? " is-selected" : ""}`}
                       aria-pressed={active}
                       onClick={() => setSelectedDurationIdx(idx)}
@@ -419,6 +505,7 @@ export function IntakeScreen({
             <button
               type="button"
               className="btn btn-primary btn-full"
+              data-testid="tap-fallback-submit"
               disabled={selectedSymptoms.length === 0}
               onClick={handleTapSubmit}
             >
@@ -447,6 +534,7 @@ export function IntakeScreen({
             <button
               type="button"
               className="btn btn-ghost btn-sm-pill"
+              data-testid="tap-fallback-toggle"
               onClick={() => setTapFallbackOpen((v) => !v)}
             >
               {tapFallbackOpen

@@ -1,3 +1,4 @@
+// purpose: Sticky deep-green voice console dock with mic trigger, live level meter, timer, and cancel action.
 import type { ReactNode } from "react";
 import { AlertCircle, Check, Mic, Square, Volume2, X } from "lucide-react";
 import type { VoiceState } from "../types/vani.ts";
@@ -136,6 +137,7 @@ export function VoiceDock({
               <button
                 type="button"
                 className="btn voice-console-cancel"
+                data-testid="voice-cancel-btn"
                 onClick={onCancelListening}
                 aria-label={labels.cancel}
                 style={{ whiteSpace: "nowrap", flexShrink: 0 }}
@@ -151,6 +153,7 @@ export function VoiceDock({
               )}
               <button
                 type="button"
+                data-testid="voice-mic-btn"
                 className={`mic-btn${isListening ? " is-listening" : ""}`}
                 disabled={isDisabled && !isListening}
                 onClick={isListening ? onStopListening : onStartListening}

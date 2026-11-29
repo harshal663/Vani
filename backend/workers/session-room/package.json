@@ -1,7 +1,0 @@
-{
-  "name": "@vani/session-room",
-  "version": "1.0.0",
-  "type": "module",
-  "main": "./src/durable-object.ts",
-  "types": "./src/durable-object.ts"
-}

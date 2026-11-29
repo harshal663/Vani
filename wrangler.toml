@@ -1,0 +1,42 @@
+name = "vani-api"
+main = "workers/api/src/index.ts"
+compatibility_date = "2025-02-14"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "development"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
+STT_PROVIDER = "mock"
+STT_LANGUAGES = "Marathi,Hindi,English"
+REFINE_PROVIDER = "rules"
+TRANSLATE_PROVIDER = "pending"
+TTS_ENABLED = "false"
+DICTIONARY_VERSION = "1.0.0-synthetic"
+TEMPLATE_VERSION = "1.0.0-mr"
+SESSION_TTL_HOURS = "72"
+INTAKE_CONFIRM_TIMEOUT_S = "120"
+MAX_STT_SECONDS_PER_SESSION = "240"
+MAX_AUDIO_SECONDS_INTAKE = "90"
+MAX_AUDIO_SECONDS_TEACHBACK = "20"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vani-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "CONFIG_KV"
+id = "00000000-0000-0000-0000-000000000000"
+
+[[durable_objects.bindings]]
+name = "SESSION_ROOM"
+class_name = "SessionRoom"
+script_name = "vani-api"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionRoom"]
+
+[triggers]
+crons = ["0 2 * * *"]

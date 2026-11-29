@@ -1,8 +1,18 @@
+// purpose: Next.js configuration for @vani/doctor with workspace package transpilation.
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  transpilePackages: ["@vani/api-client", "@vani/funnel", "@vani/parser", "@vani/schema"],
   images: {
     unoptimized: true,
+  },
+  webpack: (config) => {
+    config.resolve.extensionAlias = {
+      ".ts": [".ts", ".tsx", ".js"],
+      ".tsx": [".tsx", ".ts"],
+      ".js": [".ts", ".tsx", ".js"],
+    };
+    return config;
   },
 };
 

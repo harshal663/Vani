@@ -1,3 +1,4 @@
+// purpose: Queue search bar, status filter pills, and walk-in session trigger toolbar.
 'use client';
 
 import React from 'react';
@@ -85,6 +86,7 @@ export function QueueToolbar({
         {/* Walk-in Patient Action */}
         <button
           type="button"
+          data-testid="new-session-btn"
           onClick={onOpenWalkIn}
           className="btn-transition inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--brand)] px-4 text-[14px] font-medium text-[var(--on-brand)] hover:bg-[var(--brand-hover)]"
         >

@@ -1,3 +1,4 @@
+// purpose: Patient care-plan screen displaying locked Rx cards, reviewed template sentences, audio-coming-later badge, and WhatsApp share.
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -96,7 +97,7 @@ export function CarePlanScreen({
 
   return (
     <>
-      <main className="main-stage">
+      <main className="main-stage" data-testid="care-plan-screen">
         <div
           style={{
             display: "flex",
@@ -111,6 +112,7 @@ export function CarePlanScreen({
           </h1>
 
           <span
+            data-testid="care-plan-version-badge"
             style={{
               padding: "4px 12px",
               borderRadius: "var(--r-pill)",
@@ -130,6 +132,27 @@ export function CarePlanScreen({
             {t.versionLabel} {formatDigits(rx.version, lang)}
             {rx.amended || rx.version > 1 ? ` (${t.amendedTag})` : ""}
           </span>
+        </div>
+
+        {/* Deferred Cloud TTS notice: always show "audio coming later" badge + reviewed template text */}
+        <div
+          role="status"
+          data-testid="audio-coming-later-badge"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            alignSelf: "flex-start",
+            gap: "8px",
+            padding: "5px 12px",
+            borderRadius: "var(--r-pill)",
+            backgroundColor: "var(--canvas-deep)",
+            border: "1px solid var(--border)",
+            fontSize: "13px",
+            fontWeight: 600,
+            color: "var(--ink)",
+          }}
+        >
+          <span>{t.audioComingLaterBadge}</span>
         </div>
 
         {isSpeaking && (
@@ -211,6 +234,7 @@ export function CarePlanScreen({
           <button
             type="button"
             className="btn btn-primary"
+            data-testid="start-teachback-btn"
             onClick={() => {
               handleStopAll();
               onStartTeachBack();

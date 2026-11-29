@@ -1,0 +1,45 @@
+
+> @vani/doctor@0.1.0 build D:\Hackathon\Wispr\Vani\apps\doctor
+> next build
+
+ ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+ We detected multiple lockfiles and selected the directory of D:\Hackathon\Wispr\Vani\pnpm-lock.yaml as the root directory.
+ To silence this warning, set `outputFileTracingRoot` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+   See https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats for more information.
+ Detected additional lockfiles: 
+   * D:\Hackathon\Wispr\Vani\apps\doctor\package-lock.json
+
+   ▲ Next.js 15.5.29
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 33.1s
+   Linting and checking validity of types ...
+   Collecting page data ...
+   Generating static pages (0/10) ...
+   Generating static pages (2/10) 
+   Generating static pages (4/10) 
+   Generating static pages (7/10) 
+ ✓ Generating static pages (10/10)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                 Size  First Load JS
+┌ ○ /                                    11.6 kB         185 kB
+├ ○ /_not-found                            989 B         104 kB
+├ ƒ /api/consent                           136 B         103 kB
+├ ƒ /api/intake                            136 B         103 kB
+├ ƒ /api/sessions                          136 B         103 kB
+├ ƒ /api/sessions/[id]                     136 B         103 kB
+├ ƒ /api/teachback                         136 B         103 kB
+├ ○ /dashboard                           2.37 kB         135 kB
+├ ○ /login                               2.44 kB         135 kB
+└ ƒ /patient/[id]                        36.4 kB         210 kB
++ First Load JS shared by all             103 kB
+  ├ chunks/01e2f32f-34823683e93aa50f.js  54.2 kB
+  ├ chunks/600-0a778461363ca328.js       46.7 kB
+  └ other shared chunks (total)             2 kB
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

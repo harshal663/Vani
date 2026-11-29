@@ -1,19 +1,41 @@
+// purpose: Root patient PWA orchestrating consent, 3-step intake + chip confirmation funnel, WS sync, care plan, and teach-back.
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  INTAKE_CONFIRM_TIMEOUT_S,
+  applyChipEdits,
+} from "@vani/funnel";
+import { getTemplateLibrary } from "@vani/templates";
 import type {
+  ConfirmDecision,
   IntakeData,
+  IntakeEditAction,
+  IntakeFunnelDraft,
   RxItem,
   RxVersion,
   SessionState,
   SpeechEngineMode,
   TeachbackResult,
+  TemplateLibrary,
   VoiceState,
 } from "./types/vani.ts";
-import { TRANSLATIONS, isDevanagari, type Language } from "./lib/i18n.ts";
-import { CONSENT_VERSION } from "./lib/marathiTemplates.ts";
+import {
+  TRANSLATIONS,
+  fromLangCode,
+  isDevanagari,
+  toLangCode,
+  toShortLang,
+  type Language,
+} from "./lib/i18n.ts";
 import { MOCK_RX_MEERA, MOCK_RX_V1, MOCK_RX_V2 } from "./lib/mockData.ts";
-import { detectLiveSyncFromUrl, speechService } from "./lib/speechService.ts";
+import { isIntakeFallbackTimedOut } from "./lib/intakeConfirmState.ts";
+import {
+  cacheCarePlanOffline,
+  readOfflineCarePlan,
+  resolveBackendConfig,
+  speechService,
+} from "./lib/speechService.ts";
 import { usePatientVoice, type VoiceError } from "./hooks/usePatientVoice.ts";
 import { useSpeechPlayback } from "./hooks/useSpeechPlayback.ts";
 import { TopBar } from "./components/TopBar.tsx";
@@ -29,6 +51,12 @@ import { TeachBackScreen } from "./screens/TeachBackScreen.tsx";
 
 const LANG_STORAGE_KEY = "vani_lang";
 
+export interface AppProps {
+  initialToken?: string;
+  initialSessionId?: string;
+  isTokenRoute?: boolean;
+}
+
 const INITIAL_INTAKE: IntakeData = {
   chiefTranscript: "",
   chiefSymptoms: [],
@@ -40,15 +68,6 @@ const INITIAL_INTAKE: IntakeData = {
   currentMeds: null,
   usedTapFallback: false,
 };
-
-function resolveSessionToken(): string {
-  if (typeof window === "undefined") return "vn_demo_8421";
-  const params = new URLSearchParams(window.location.search);
-  // Only accept pseudonymous token param; never store or display patient name/phone
-  const raw = params.get("s") || params.get("token") || "";
-  const sanitized = raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
-  return sanitized || "vn_demo_8421";
-}
 
 function shouldAutoOpenDemo(): boolean {
   if (typeof window === "undefined") return false;
@@ -70,18 +89,39 @@ function mapVoiceErrorToHint(error: VoiceError, lang: Language): string | null {
   }
 }
 
-export function App() {
+function getConsentVersionForLang(lang: Language): string {
+  return `v2.0-${lang}`;
+}
+
+export function App({
+  initialToken,
+  initialSessionId,
+  isTokenRoute = false,
+}: AppProps = {}) {
   const [lang, setLang] = useState<Language>("mr");
-  const [sessionToken, setSessionToken] = useState<string>("vn_demo_8421");
-  const [liveSync, setLiveSync] = useState<boolean>(false);
+  const [sessionToken, setSessionToken] = useState<string>(
+    initialToken || "vn_demo_8421"
+  );
+  const [sessionId, setSessionId] = useState<string>(
+    initialSessionId || initialToken || "vn_demo_8421"
+  );
+  const [liveSync, setLiveSync] = useState<boolean>(isTokenRoute);
   const [sessionState, setSessionState] = useState<SessionState>("consent");
   const [intake, setIntake] = useState<IntakeData>(INITIAL_INTAKE);
+  const [funnelDraft, setFunnelDraft] = useState<IntakeFunnelDraft | null>(null);
+  const [pendingEdits, setPendingEdits] = useState<IntakeEditAction[]>([]);
+  const [isRefining, setIsRefining] = useState(false);
+  const [isConfirmingFunnel, setIsConfirmingFunnel] = useState(false);
+  const [templateLibrary, setTemplateLibrary] = useState<TemplateLibrary | null>(
+    () => getTemplateLibrary("mr-IN")
+  );
   const [rx, setRx] = useState<RxVersion>(MOCK_RX_V1);
   const [teachbackResults, setTeachbackResults] = useState<TeachbackResult[]>(
     []
   );
   const [teachbackKey, setTeachbackKey] = useState(0);
   const [deletedNotice, setDeletedNotice] = useState(false);
+  const [sessionClosedNotice, setSessionClosedNotice] = useState(false);
 
   // Bridge sync hydration & connection banner
   const [isHydratingBridge, setIsHydratingBridge] = useState(false);
@@ -116,22 +156,85 @@ export function App() {
 
   const t = TRANSLATIONS[lang];
 
-  const hydrateBridgeSession = useCallback(async (token: string) => {
+  const hydrateBridgeSession = useCallback(async (targetSessionId: string) => {
     setIsHydratingBridge(true);
     setSyncFailed(false);
-    const snapshot = await speechService.fetchSessionSnapshot(token);
+    const snapshot = await speechService.fetchSessionSnapshot(targetSessionId);
     setIsHydratingBridge(false);
     if (!snapshot.ok) {
       setSyncFailed(true);
+      const cachedRx = readOfflineCarePlan(targetSessionId);
+      if (cachedRx) {
+        setRx(cachedRx);
+        speechService.setRxContext(cachedRx);
+        setSessionState((prev) =>
+          prev === "consent" || prev === "waiting" ? "care_plan" : prev
+        );
+      }
       return;
     }
     setSyncFailed(false);
+    if (snapshot.snapshot?.status === "closed") {
+      setSessionClosedNotice(true);
+    }
+    if (snapshot.snapshot?.lang) {
+      const serverLang = fromLangCode(snapshot.snapshot.lang);
+      setLang((prev) => {
+        if (typeof window !== "undefined" && window.localStorage.getItem(LANG_STORAGE_KEY)) {
+          return prev;
+        }
+        return serverLang;
+      });
+    }
     if (snapshot.rx && Array.isArray(snapshot.rx.items) && snapshot.rx.items.length > 0) {
       setRx(snapshot.rx);
+      cacheCarePlanOffline(targetSessionId, snapshot.rx);
+      if (snapshot.snapshot?.status === "locked") {
+        setSessionState("care_plan");
+      }
+    } else if (snapshot.snapshot?.brief) {
+      const b = snapshot.snapshot.brief;
+      setIntake((prev) => ({
+        ...prev,
+        chiefTranscript: b.cleanMr ?? b.transcriptMr ?? prev.chiefTranscript,
+        cleanMr: b.cleanMr ?? b.transcriptMr,
+        chips: b.chips,
+        badge: b.badge ?? prev.badge,
+        translateStatus: b.translateStatus,
+        briefEn: b.briefEn,
+      }));
+      setSessionState((prev) => (prev === "consent" ? "waiting" : prev));
+    } else if (snapshot.snapshot?.intakeState === "awaiting_confirm") {
+      const intakeStateRes = await speechService.getIntake(targetSessionId);
+      if (intakeStateRes && intakeStateRes.chips) {
+        setFunnelDraft({
+          state: intakeStateRes.state,
+          rev: intakeStateRes.rev,
+          retries: intakeStateRes.retries,
+          fields: {
+            complaint: intakeStateRes.cleanMr ?? null,
+            duration_text: null,
+            duration_days: null,
+            severity: null,
+            associated: [],
+            negatives: [],
+            allergies: [],
+            current_meds: [],
+            other: null,
+          },
+          cleanMr: intakeStateRes.cleanMr ?? "",
+          chips: intakeStateRes.chips,
+          urgentFlagCount: 0,
+          source: "rules",
+          checks: { pass: true, failures: [] },
+          familyAssist: false,
+        });
+        setSessionState("intake_confirm");
+      }
     }
   }, []);
 
-  // Hydrate language, URL query params, bridge snapshot, and browser speech capabilities after mount
+  // Hydrate language, URL/route params, SW registration, bridge snapshot, and speech capabilities
   useEffect(() => {
     const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
     if (savedLang === "mr" || savedLang === "hi" || savedLang === "en") {
@@ -139,27 +242,72 @@ export function App() {
       speechService.setLanguage(savedLang);
     }
 
-    const token = resolveSessionToken();
-    const syncEnabled = detectLiveSyncFromUrl();
-    setSessionToken(token);
-    setLiveSync(syncEnabled);
-    speechService.setLiveSync(syncEnabled);
+    if (
+      "serviceWorker" in navigator &&
+      (window.location.protocol === "https:" ||
+        window.location.hostname === "localhost" ||
+        window.location.hostname === "127.0.0.1")
+    ) {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
+
+    const cfg = resolveBackendConfig({
+      token: initialToken,
+      sessionId: initialSessionId,
+      isTokenRoute,
+    });
+
+    setSessionToken(cfg.token);
+    setSessionId(cfg.sessionId);
+    setLiveSync(cfg.backendEnabled);
+    speechService.configureBackend({
+      enabled: cfg.backendEnabled,
+      baseUrl: cfg.apiBaseUrl,
+      sessionId: cfg.sessionId,
+      patientToken: cfg.token,
+    });
     setDemoOpen(shouldAutoOpenDemo());
     setBrowserSpeechSupported(speechService.isSpeechRecognitionSupported());
 
-    if (syncEnabled) {
-      void hydrateBridgeSession(token);
+    if (cfg.backendEnabled) {
+      void hydrateBridgeSession(cfg.sessionId);
     }
-  }, [hydrateBridgeSession]);
+  }, [hydrateBridgeSession, initialSessionId, initialToken, isTokenRoute]);
 
   useEffect(() => {
-    document.documentElement.lang = lang;
+    document.documentElement.lang = toLangCode(lang);
     speechService.setLanguage(lang);
-  }, [lang]);
+    let cancelled = false;
+    setTemplateLibrary(getTemplateLibrary(toLangCode(lang)));
+    void speechService.getTemplates(lang).then((lib) => {
+      if (!cancelled) {
+        setTemplateLibrary(lib);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lang, liveSync, speechMode]);
 
   useEffect(() => {
     setBrowserSpeechSupported(speechService.isSpeechRecognitionSupported());
   }, [speechMode, simulateOutage]);
+
+  useEffect(() => {
+    speechService.setRxContext(rx);
+  }, [rx]);
+
+  useEffect(() => {
+    if (sessionState === "intake_chief") {
+      speechService.setSttContext(sessionId, "intake");
+    } else if (sessionState === "intake_q1") {
+      speechService.setSttContext(sessionId, "followup", "q1");
+    } else if (sessionState === "intake_q2") {
+      speechService.setSttContext(sessionId, "followup", "q2");
+    } else if (sessionState === "teachback") {
+      speechService.setSttContext(sessionId, "teachback");
+    }
+  }, [sessionId, sessionState]);
 
   const clearElapsedTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -199,21 +347,145 @@ export function App() {
     }
   }, [speechMode, simulateOutage, voice]);
 
-  // Worker / Live Doctor Sync prescription polling (every 2.5s)
+  // Worker SessionRoom WebSocket (all v2 events) + 5s polling fallback
   useEffect(() => {
-    if (sessionState !== "waiting") return;
-    return speechService.subscribeSessionUpdates(
-      sessionToken,
-      (lockedRx) => {
+    if (
+      sessionState !== "intake_confirm" &&
+      sessionState !== "waiting" &&
+      sessionState !== "care_plan" &&
+      sessionState !== "teachback"
+    ) {
+      return;
+    }
+    return speechService.subscribeSessionUpdates(sessionId, {
+      onRxLocked: (lockedRx) => {
         setRx(lockedRx);
+        cacheCarePlanOffline(sessionId, lockedRx);
         setSyncFailed(false);
-        setSessionState("care_plan");
+        setSessionState((prev) =>
+          prev === "waiting" || prev === "intake_confirm" ? "care_plan" : prev
+        );
       },
-      (connected) => {
+      onIntakeState: (payload) => {
+        setFunnelDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: payload.state,
+                rev: payload.rev,
+                retries: payload.retries,
+                timedOutFallback:
+                  payload.state === "timed_out" || prev.timedOutFallback,
+                badge:
+                  payload.state === "timed_out" ? "unconfirmed" : prev.badge,
+              }
+            : prev
+        );
+        if (payload.state === "timed_out") {
+          setIntake((prev) => ({ ...prev, badge: "unconfirmed" }));
+        }
+      },
+      onIntakeBrief: (brief) => {
+        setIntake((prev) => ({
+          ...prev,
+          cleanMr: brief.cleanMr ?? brief.transcriptMr,
+          chips: brief.chips ?? prev.chips,
+          badge: brief.badge ?? prev.badge,
+          translateStatus: brief.translateStatus ?? prev.translateStatus,
+          briefEn: brief.briefEn ?? prev.briefEn,
+        }));
+        if (brief.badge === "unconfirmed") {
+          setFunnelDraft((prev) =>
+            prev ? { ...prev, timedOutFallback: true, badge: "unconfirmed" } : prev
+          );
+        }
+      },
+      onTranslationReady: (payload) => {
+        setIntake((prev) => ({
+          ...prev,
+          briefEn: payload.briefEn,
+          translateStatus: payload.translateStatus,
+        }));
+      },
+      onTeachbackResult: (serverRes) => {
+        setTeachbackResults((prev) => {
+          const mappedOutcome: TeachbackResult["outcome"] =
+            serverRes.outcome === "needs_human"
+              ? "flagged"
+              : serverRes.outcome;
+          const targetItem = rx.items.find((it, idx) => (it.idx ?? idx) === serverRes.itemIdx);
+          if (!targetItem) return prev;
+          const nextEntry: TeachbackResult = {
+            rxId: targetItem.id,
+            drug: serverRes.drugName,
+            attempts: serverRes.attempt,
+            outcome: mappedOutcome,
+            lastAnswer: {
+              slots: serverRes.answerSlots,
+              food: serverRes.answerFood,
+            },
+          };
+          const rest = prev.filter((r) => r.rxId !== targetItem.id);
+          return [...rest, nextEntry];
+        });
+      },
+      onSessionClosed: () => {
+        setSessionClosedNotice(true);
+      },
+      onStatusChange: (connected) => {
         setSyncFailed(!connected);
+      },
+    });
+  }, [sessionId, sessionState, speechMode, liveSync, rx.items]);
+
+  // 120s confirmation timeout fallback while on intake_confirm
+  useEffect(() => {
+    if (sessionState !== "intake_confirm" || funnelDraft?.timedOutFallback) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (liveSync || speechMode === "worker") {
+        void speechService.getIntake(sessionId).then((res) => {
+          if (
+            res &&
+            isIntakeFallbackTimedOut({
+              state: res.state,
+              badge: res.brief?.badge,
+            })
+          ) {
+            setIntake((prev) => ({
+              ...prev,
+              cleanMr: res.cleanMr ?? prev.cleanMr,
+              badge: "unconfirmed",
+            }));
+            setFunnelDraft((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    state: res.state,
+                    rev: res.rev,
+                    retries: res.retries,
+                    timedOutFallback: true,
+                    badge: "unconfirmed",
+                  }
+                : prev
+            );
+            return;
+          }
+          setIntake((prev) => ({ ...prev, badge: "unconfirmed" }));
+          setFunnelDraft((prev) =>
+            prev ? { ...prev, timedOutFallback: true, badge: "unconfirmed" } : prev
+          );
+        });
+      } else {
+        setIntake((prev) => ({ ...prev, badge: "unconfirmed" }));
+        setFunnelDraft((prev) =>
+          prev ? { ...prev, timedOutFallback: true, badge: "unconfirmed" } : prev
+        );
       }
-    );
-  }, [sessionState, sessionToken, speechMode, liveSync]);
+    }, INTAKE_CONFIRM_TIMEOUT_S * 1000);
+    return () => window.clearTimeout(timer);
+  }, [funnelDraft?.timedOutFallback, liveSync, sessionId, sessionState, speechMode]);
 
   const speakAsync = useCallback(
     async (text: string): Promise<boolean> => {
@@ -364,7 +636,8 @@ export function App() {
 
   const handleAgreeConsent = () => {
     setDeletedNotice(false);
-    void speechService.postConsent(sessionToken, CONSENT_VERSION);
+    setSessionClosedNotice(false);
+    void speechService.postConsent(sessionId, getConsentVersionForLang(lang));
     transitionTo("intake_chief");
   };
 
@@ -374,16 +647,204 @@ export function App() {
   ) => {
     const merged = { ...intake, ...updated };
     setIntake(merged);
-    if (nextStage === "waiting") {
-      void speechService.postIntake(sessionToken, merged);
-    }
     transitionTo(nextStage);
   };
 
-  const handleCompleteTapFallback = (updated: Partial<IntakeData>) => {
+  const handleFinalizeToRefine = async (updated: Partial<IntakeData>) => {
     const merged = { ...intake, ...updated };
     setIntake(merged);
-    void speechService.postIntake(sessionToken, merged);
+    setPendingEdits([]);
+    setIsRefining(true);
+    transitionTo("intake_confirm");
+
+    const combinedTranscript =
+      [merged.chiefTranscript, merged.q1Transcript, merged.q2Transcript]
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .join(" | ") ||
+      merged.chiefSymptoms.join(", ") ||
+      "तक्रार नोंदवली";
+
+    const followupAnswers: Record<string, string> = {
+      fever: merged.fever,
+      ...(merged.durationLabel ? { duration: merged.durationLabel } : {}),
+      ...(merged.allergy ? { allergy: merged.allergy } : {}),
+      ...(merged.currentMeds ? { currentMeds: merged.currentMeds } : {}),
+    };
+
+    const res = await speechService.refineIntake(sessionId, {
+      transcript: combinedTranscript,
+      followupAnswers,
+      lang,
+      usedTapFallback: merged.usedTapFallback,
+      priorRetries: funnelDraft?.retries ?? 0,
+    });
+
+    setFunnelDraft({
+      state: res.state,
+      rev: res.rev,
+      retries: res.retries,
+      fields: res.fields,
+      cleanMr: res.cleanMr,
+      chips: res.chips,
+      urgentFlagCount: res.urgentFlagCount,
+      source: res.source,
+      checks: res.checks,
+      familyAssist: merged.familyAssist ?? false,
+      timedOutFallback: isIntakeFallbackTimedOut({
+        state: res.state,
+        badge: (res as { badge?: string | null }).badge,
+      }),
+    });
+    setIsRefining(false);
+  };
+
+  const handleApplyChipEdit = (edit: IntakeEditAction) => {
+    if (!funnelDraft) return;
+    const result = applyChipEdits(
+      funnelDraft.fields,
+      funnelDraft.chips,
+      [edit],
+      toShortLang(lang)
+    );
+    setPendingEdits((prev) => [...prev, edit]);
+    setFunnelDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            fields: result.fields,
+            chips: result.chips,
+            cleanMr: result.cleanMr,
+          }
+        : prev
+    );
+  };
+
+  const handleToggleFamilyAssist = (enabled: boolean) => {
+    setFunnelDraft((prev) => (prev ? { ...prev, familyAssist: enabled } : prev));
+    setIntake((prev) => ({ ...prev, familyAssist: enabled }));
+  };
+
+  const handleConfirmFunnel = async (decision: ConfirmDecision) => {
+    if (!funnelDraft) return;
+    setIsConfirmingFunnel(true);
+    const res = await speechService.confirmIntake(sessionId, {
+      rev: funnelDraft.rev,
+      decision,
+      edits: decision === "edit" ? pendingEdits : [],
+      localDraft: funnelDraft,
+      lang,
+    });
+    setIsConfirmingFunnel(false);
+
+    if (decision === "reject") {
+      if (res.state === "delivered" || res.state === "timed_out") {
+        setFunnelDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: res.state,
+                rev: res.rev,
+                retries: res.retries,
+                timedOutFallback: true,
+                badge: "unconfirmed",
+              }
+            : prev
+        );
+        setIntake((prev) => ({
+          ...prev,
+          cleanMr: res.cleanMr || funnelDraft.cleanMr,
+          badge: "unconfirmed",
+        }));
+        return;
+      }
+
+      setFunnelDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              state: res.state,
+              rev: res.rev,
+              retries: res.retries,
+            }
+          : prev
+      );
+      setPendingEdits([]);
+      setIntake((prev) => ({
+        ...prev,
+        chiefTranscript: "",
+        q1Transcript: "",
+        q2Transcript: "",
+      }));
+      transitionTo("intake_chief");
+      return;
+    }
+
+    const badge =
+      res.brief?.badge ?? (decision === "edit" ? "edited" : "confirmed");
+    const finalCleanMr = res.cleanMr || funnelDraft.cleanMr;
+    const mergedIntake: IntakeData = {
+      ...intake,
+      cleanMr: finalCleanMr,
+      chips: funnelDraft.chips,
+      badge,
+      familyAssist: funnelDraft.familyAssist,
+      translateStatus: res.translateStatus,
+      briefEn: res.brief?.briefEn ?? null,
+    };
+    setIntake(mergedIntake);
+    transitionTo("waiting");
+  };
+
+  const handleContinueUnconfirmed = async () => {
+    let finalCleanMr = funnelDraft?.cleanMr || intake.cleanMr || "";
+    let finalBadge: IntakeData["badge"] = funnelDraft?.badge ?? "unconfirmed";
+    let finalTranslateStatus = intake.translateStatus;
+    let finalBriefEn = intake.briefEn ?? null;
+
+    if (
+      (liveSync || speechMode === "worker") &&
+      funnelDraft &&
+      funnelDraft.state !== "delivered"
+    ) {
+      setIsConfirmingFunnel(true);
+      try {
+        const res = await speechService.confirmIntake(sessionId, {
+          rev: funnelDraft.rev,
+          decision: "approve",
+          edits: [],
+          localDraft: funnelDraft,
+          lang,
+        });
+        finalCleanMr = res.cleanMr || finalCleanMr;
+        finalBadge = res.brief?.badge ?? "unconfirmed";
+        finalTranslateStatus = res.translateStatus ?? finalTranslateStatus;
+        finalBriefEn = res.brief?.briefEn ?? finalBriefEn;
+        setFunnelDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: res.state,
+                rev: res.rev,
+                retries: res.retries,
+                cleanMr: finalCleanMr,
+                badge: finalBadge,
+              }
+            : prev
+        );
+      } finally {
+        setIsConfirmingFunnel(false);
+      }
+    }
+
+    setIntake((prev) => ({
+      ...prev,
+      cleanMr: finalCleanMr,
+      chips: funnelDraft?.chips ?? prev.chips,
+      badge: finalBadge,
+      translateStatus: finalTranslateStatus,
+      briefEn: finalBriefEn,
+    }));
     transitionTo("waiting");
   };
 
@@ -392,7 +853,7 @@ export function App() {
       const rest = prev.filter((r) => r.rxId !== result.rxId);
       return [...rest, result];
     });
-    void speechService.postTeachback(sessionToken, result);
+    void speechService.postTeachback(sessionId, result);
   };
 
   const handleReportTeachbackSummary = (payload: {
@@ -406,15 +867,17 @@ export function App() {
     }>;
     completedAt?: string;
   }) => {
-    void speechService.postTeachback(sessionToken, {
+    void speechService.postTeachback(sessionId, {
       ...payload,
       language: lang,
     });
   };
 
   const handleDeleteSessionData = () => {
-    void speechService.deleteSession(sessionToken);
+    void speechService.deleteSession(sessionId);
     setIntake(INITIAL_INTAKE);
+    setFunnelDraft(null);
+    setPendingEdits([]);
     setTeachbackResults([]);
     setDeletedNotice(true);
     transitionTo("consent");
@@ -481,7 +944,7 @@ export function App() {
 
   return (
     <div
-      lang={lang}
+      lang={toLangCode(lang)}
       className={`app-backdrop${isDevanagari(lang) ? " devanagari-active" : ""}`}
     >
       <div className="app-shell">
@@ -491,12 +954,44 @@ export function App() {
           onChangeLanguage={handleChangeLanguage}
         />
 
+        {(liveSync || speechMode === "worker") && (
+          <div style={{ padding: "8px var(--s-4) 0" }}>
+            <div
+              role="status"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "4px 12px",
+                borderRadius: "var(--r-pill)",
+                backgroundColor: "var(--canvas-deep)",
+                border: "1px solid var(--border)",
+                fontSize: "13px",
+                fontWeight: 600,
+                color: "var(--ink)",
+              }}
+            >
+              <span>{t.sync.textOnlyAudioBadge}</span>
+            </div>
+          </div>
+        )}
+
+        {sessionClosedNotice && (
+          <div style={{ padding: "8px var(--s-4) 0" }}>
+            <div className="semantic-box semantic-warning" role="status">
+              <span className="body-mr" style={{ fontSize: "15px", fontWeight: 600 }}>
+                {t.sync.sessionClosedMsg}
+              </span>
+            </div>
+          </div>
+        )}
+
         {syncFailed && (
           <div style={{ padding: "8px var(--s-4) 0" }}>
             <SyncBanner
               message={t.sync.disconnectedMsg}
               retryLabel={t.sync.retryBtn}
-              onRetry={() => void hydrateBridgeSession(sessionToken)}
+              onRetry={() => void hydrateBridgeSession(sessionId)}
             />
           </div>
         )}
@@ -521,11 +1016,17 @@ export function App() {
 
             {(sessionState === "intake_chief" ||
               sessionState === "intake_q1" ||
-              sessionState === "intake_q2") && (
+              sessionState === "intake_q2" ||
+              sessionState === "intake_confirm") && (
               <IntakeScreen
                 lang={lang}
                 stage={sessionState}
                 intake={intake}
+                funnelDraft={funnelDraft}
+                pendingEdits={pendingEdits}
+                templateLibrary={templateLibrary}
+                isRefining={isRefining}
+                isConfirmingFunnel={isConfirmingFunnel}
                 voiceState={effectiveVoiceState}
                 elapsedSec={effectiveElapsedSec}
                 audioLevel={effectiveAudioLevel}
@@ -541,7 +1042,11 @@ export function App() {
                 onCancelListening={cancelListening}
                 onRetryTranscript={() => setCapturedTranscript(null)}
                 onConfirmStep={handleConfirmIntakeStep}
-                onCompleteTapFallback={handleCompleteTapFallback}
+                onFinalizeToRefine={(updated) => void handleFinalizeToRefine(updated)}
+                onApplyChipEdit={handleApplyChipEdit}
+                onToggleFamilyAssist={handleToggleFamilyAssist}
+                onConfirmFunnel={(decision) => void handleConfirmFunnel(decision)}
+                onContinueUnconfirmed={() => void handleContinueUnconfirmed()}
               />
             )}
 

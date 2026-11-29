@@ -1,9 +1,11 @@
+// purpose: Morning, afternoon, and night dose slot strip with optional interactive teach-back selection.
 import { Check } from "lucide-react";
 import type { DoseSlot } from "../types/vani.ts";
-import { SLOT_LABELS } from "../lib/marathiTemplates.ts";
+import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
 
 interface SunMoonStripProps {
   activeSlots: DoseSlot[];
+  lang?: Language;
   interactive?: boolean;
   onToggleSlot?: (slot: DoseSlot) => void;
 }
@@ -12,7 +14,6 @@ const SLOTS: DoseSlot[] = ["M", "A", "N"];
 
 function SlotIcon({ slot }: { slot: DoseSlot }) {
   if (slot === "M") {
-    // Rising Morning Sun
     return (
       <svg
         width="26"
@@ -34,7 +35,6 @@ function SlotIcon({ slot }: { slot: DoseSlot }) {
     );
   }
   if (slot === "A") {
-    // Bright Noon Sun
     return (
       <svg
         width="26"
@@ -59,7 +59,6 @@ function SlotIcon({ slot }: { slot: DoseSlot }) {
       </svg>
     );
   }
-  // Crescent Night Moon
   return (
     <svg
       width="24"
@@ -79,9 +78,12 @@ function SlotIcon({ slot }: { slot: DoseSlot }) {
 
 export function SunMoonStrip({
   activeSlots,
+  lang = "mr",
   interactive = false,
   onToggleSlot,
 }: SunMoonStripProps) {
+  const slotLabels = TRANSLATIONS[lang].carePlan.slotLabels;
+
   return (
     <div
       className="slot-strip"
@@ -99,12 +101,13 @@ export function SunMoonStrip({
             <button
               key={slot}
               type="button"
+              data-testid={`teachback-slot-${slot}`}
               className={className}
               aria-pressed={isActive}
               onClick={() => onToggleSlot(slot)}
             >
               <SlotIcon slot={slot} />
-              <span className="slot-label">{SLOT_LABELS[slot]}</span>
+              <span className="slot-label">{slotLabels[slot]}</span>
               {isActive && (
                 <Check size={16} strokeWidth={2.5} aria-hidden="true" />
               )}
@@ -115,7 +118,7 @@ export function SunMoonStrip({
         return (
           <div key={slot} className={className}>
             <SlotIcon slot={slot} />
-            <span className="slot-label">{SLOT_LABELS[slot]}</span>
+            <span className="slot-label">{slotLabels[slot]}</span>
             {isActive ? (
               <Check size={16} strokeWidth={2.5} aria-hidden="true" />
             ) : (

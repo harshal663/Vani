@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { generatePrescriptionICS } from "../icsGenerator.ts";
 import { TRANSLATIONS, isDevanagari } from "../i18n.ts";
 import { resolveTeachbackAttempt } from "../teachbackState.ts";
+import {
+  getChipConfirmControlsState,
+  isIntakeFallbackTimedOut,
+} from "../intakeConfirmState.ts";
 
 // 1. ICS Calendar Generator (RFC 5545)
 const ics = generatePrescriptionICS("Meera Deshmukh", [
@@ -132,6 +136,48 @@ assert.deepEqual(enKeys, mrKeys, "English translation keys must match Marathi");
 assert.equal(isDevanagari("mr"), true);
 assert.equal(isDevanagari("hi"), true);
 assert.equal(isDevanagari("en"), false);
+
+// 4. B-3: 2-retry intake confirmation allows 3rd attempt Approve/Edit (only disables Re-record)
+assert.equal(
+  isIntakeFallbackTimedOut({ state: "awaiting_confirm" }),
+  false
+);
+assert.equal(
+  isIntakeFallbackTimedOut({ state: "delivered", badge: "confirmed" }),
+  false
+);
+assert.equal(
+  isIntakeFallbackTimedOut({ state: "timed_out" }),
+  true
+);
+assert.equal(
+  isIntakeFallbackTimedOut({ state: "delivered", badge: "unconfirmed" }),
+  true
+);
+assert.deepEqual(
+  getChipConfirmControlsState({
+    timedOutFallback: false,
+    retries: 2,
+    maxRetries: 2,
+  }),
+  {
+    retriesLeft: 0,
+    isReRecordDisabled: true,
+    isFallbackLocked: false,
+  }
+);
+assert.deepEqual(
+  getChipConfirmControlsState({
+    timedOutFallback: true,
+    retries: 2,
+    maxRetries: 2,
+  }),
+  {
+    retriesLeft: 0,
+    isReRecordDisabled: true,
+    isFallbackLocked: true,
+  }
+);
 
 console.log(
   `All ICS (${mrKeys.length} i18n keys), 2-strike teach-back, and i18n parity assertions passed.`

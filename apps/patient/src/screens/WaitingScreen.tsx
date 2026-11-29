@@ -1,3 +1,4 @@
+// purpose: Patient waiting screen displaying delivered intake summary, confirmation badge, and live doctor sync status.
 import { CheckCircle2, Clock, Stethoscope } from "lucide-react";
 import type { IntakeData } from "../types/vani.ts";
 import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
@@ -55,14 +56,24 @@ export function WaitingScreen({
   const labels = SUMMARY_LABELS[lang];
 
   const symptomsText =
+    intake.cleanMr?.trim() ||
     intake.chiefTranscript ||
     (intake.chiefSymptoms.length > 0
       ? intake.chiefSymptoms.join(", ")
       : labels.recordedFallback);
 
+  const badgeLabel =
+    intake.badge === "confirmed"
+      ? t.badgeConfirmed
+      : intake.badge === "edited"
+        ? t.badgeEdited
+        : intake.badge === "unconfirmed"
+          ? t.badgeUnconfirmed
+          : null;
+
   return (
     <>
-      <main className="main-stage">
+      <main className="main-stage" data-testid="waiting-screen">
         <div className="semantic-box semantic-success" role="status">
           <div className="semantic-header">
             <CheckCircle2 size={26} strokeWidth={2.3} aria-hidden="true" />
@@ -72,6 +83,19 @@ export function WaitingScreen({
             {t.sentBody}
           </p>
         </div>
+
+        {badgeLabel && (
+          <div
+            data-testid="waiting-intake-badge"
+            className={`semantic-box ${
+              intake.badge === "unconfirmed" ? "semantic-warning" : "semantic-success"
+            }`}
+            role="status"
+            style={{ padding: "10px 14px" }}
+          >
+            <span style={{ fontSize: "15px", fontWeight: 700 }}>{badgeLabel}</span>
+          </div>
+        )}
 
         <section className="paper-card" aria-label={t.recordedTitle}>
           <div
@@ -124,6 +148,7 @@ export function WaitingScreen({
 
         <section
           className="outline-card"
+          data-testid="waiting-badge"
           style={{
             display: "flex",
             alignItems: "center",
@@ -139,6 +164,7 @@ export function WaitingScreen({
         {liveSync && (
           <div
             role="status"
+            data-testid="waiting-live-sync-badge"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -173,6 +199,7 @@ export function WaitingScreen({
         <button
           type="button"
           className="btn btn-brand btn-full"
+          data-testid="demo-lock-btn"
           onClick={onSimulateDoctorLock}
         >
           <Stethoscope size={22} strokeWidth={2} aria-hidden="true" />
