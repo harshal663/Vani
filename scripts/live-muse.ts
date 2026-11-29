@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DRUG_DICTIONARY } from '../packages/parser/src/index.js';
+import { DRUG_DICTIONARY } from '../backend/packages/parser/src/index.js';
 import { buildDeterministicWavBytes, makeStreamFromBytes } from '../tests/fixtures/wav/stream-builder.js';
 import {
   META_MUSE_DEFAULT_ENDPOINT,
@@ -11,7 +11,7 @@ import {
   isSttError,
   normalizeTextForMatching,
   parseSttLanguages,
-} from '../workers/api/src/providers/stt/index.js';
+} from '../backend/workers/api/src/providers/stt/index.js';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..');

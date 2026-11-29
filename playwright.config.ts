@@ -4,7 +4,8 @@ import { defineConfig } from '@playwright/test';
 
 const chromeExe = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const edgeExe = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const resolvedChannel = existsSync(chromeExe)
+const macChromeExe = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const resolvedChannel = existsSync(chromeExe) || existsSync(macChromeExe)
   ? 'chrome'
   : existsSync(edgeExe)
     ? 'msedge'

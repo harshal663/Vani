@@ -2,13 +2,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { countGraphemes } from '../packages/refine/src/index.js';
+import { countGraphemes } from '../backend/packages/refine/src/index.js';
 import {
   GEMINI_DEFAULT_MODEL,
   GeminiRefine,
   createParserDrugMatcher,
   type GeminiFallbackEvent,
-} from '../workers/api/src/providers/refine/index.js';
+} from '../backend/workers/api/src/providers/refine/index.js';
 
 interface EvalUtterance {
   id: string;

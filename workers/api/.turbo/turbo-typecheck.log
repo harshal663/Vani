@@ -1,5 +1,0 @@
- WARN  Issue while reading "C:\Users\Harshal\.npmrc". EPERM: operation not permitted, open 'C:\Users\Harshal\.npmrc'
-
-> @vani/api@1.0.0 typecheck D:\Hackathon\Wispr\Vani\workers\api
-> tsc --noEmit
-

@@ -14,10 +14,10 @@ import type {
   D1DatabaseLike,
   D1PreparedStatementLike,
   D1ResultLike,
-} from '../../workers/api/src/db/types.js';
-import { app } from '../../workers/api/src/index.js';
-import type { Env } from '../../workers/api/src/middleware/context.js';
-import { clearCatalogCache } from '../../workers/api/src/routes/catalog.js';
+} from '../../backend/workers/api/src/db/types.js';
+import { app } from '../../backend/workers/api/src/index.js';
+import type { Env } from '../../backend/workers/api/src/middleware/context.js';
+import { clearCatalogCache } from '../../backend/workers/api/src/routes/catalog.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(__dirname, '../..');

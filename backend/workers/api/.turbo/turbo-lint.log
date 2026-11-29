@@ -1,0 +1,4 @@
+
+> @vani/api@1.0.0 lint /Users/piyush/Vani/workers/api
+> tsc --noEmit
+

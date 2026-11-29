@@ -12,8 +12,8 @@ import {
   hasNegationMarker,
   rulesRefine,
   shouldSkipLlmRefine,
-} from '../packages/refine/src/index.js';
-import { createParserDrugMatcher } from '../workers/api/src/providers/refine/index.js';
+} from '../backend/packages/refine/src/index.js';
+import { createParserDrugMatcher } from '../backend/workers/api/src/providers/refine/index.js';
 
 interface EvalUtterance {
   id: string;

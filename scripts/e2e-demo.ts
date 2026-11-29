@@ -14,18 +14,18 @@ import {
   VaniApiError,
   VaniSessionSocket,
   type WebSocketLike,
-} from '../packages/api-client/src/index.js';
-import { applySpokenEdit, parsePrescription } from '../packages/parser/src/index.js';
-import type { WsEvent } from '../packages/schema/src/index.js';
+} from '../backend/packages/api-client/src/index.js';
+import { applySpokenEdit, parsePrescription } from '../backend/packages/parser/src/index.js';
+import type { WsEvent } from '../backend/packages/schema/src/index.js';
 import type {
   D1DatabaseLike,
   D1PreparedStatementLike,
   D1ResultLike,
-} from '../workers/api/src/db/types.js';
-import { app } from '../workers/api/src/index.js';
-import type { Env } from '../workers/api/src/middleware/context.js';
-import { clearCatalogCache } from '../workers/api/src/routes/catalog.js';
-import { InMemorySessionRoomNamespace, type InMemoryWebSocket } from '../workers/session-room/src/index.js';
+} from '../backend/workers/api/src/db/types.js';
+import { app } from '../backend/workers/api/src/index.js';
+import type { Env } from '../backend/workers/api/src/middleware/context.js';
+import { clearCatalogCache } from '../backend/workers/api/src/routes/catalog.js';
+import { InMemorySessionRoomNamespace, type InMemoryWebSocket } from '../backend/workers/session-room/src/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -813,6 +813,33 @@ async function runScenarioB(wavBlob: Blob, wavBytes: Uint8Array): Promise<void> 
     await waitForEvent(doctorEvents, 'session.closed');
     await expectPurged(docClient, session.sessionId);
     console.log('[Run B] Lock summary400 + teach-back pass + purge OK');
+
+    // Also verify wall-clock confirm timeout delivers unconfirmed brief cleanly
+    const timeoutSess = await docClient.createSession({ patientLabel: 'RunBTimeout', lang: 'mr-IN' });
+    await patClient.submitConsent(
+      timeoutSess.sessionId,
+      { accepted: true, consentVersion: 'v2.0-mr' },
+      { patientToken: timeoutSess.patientToken }
+    );
+    await patClient.intakeRefine(
+      timeoutSess.sessionId,
+      { transcript: stt.text, languageHint: 'mr' },
+      { patientToken: timeoutSess.patientToken }
+    );
+    // Simulate INTAKE_CONFIRM_TIMEOUT_S elapsed without any sleep
+    d1.sqlite
+      .prepare('UPDATE intake SET updated_at = updated_at - 300 WHERE session_id = ?')
+      .run(timeoutSess.sessionId);
+    const timedOutIntake = await docClient.getIntake(timeoutSess.sessionId);
+    assert.equal(timedOutIntake.state, 'delivered');
+    assert.equal(timedOutIntake.brief?.badge, 'unconfirmed');
+    assert.equal(timedOutIntake.brief?.translateStatus, 'pending');
+    const timeoutAudit = d1.sqlite
+      .prepare("SELECT actor_id FROM audit WHERE session_id = ? AND event = 'intake.timeout'")
+      .get(timeoutSess.sessionId) as { actor_id: string | null } | undefined;
+    assert.equal(timeoutAudit?.actor_id, 'confirm-timeout');
+    await docClient.deleteSession(timeoutSess.sessionId);
+    console.log('[Run B] Confirm timeout -> delivered unconfirmed + audit row OK');
   } finally {
     docSocket?.disconnect();
     patSocket?.disconnect();

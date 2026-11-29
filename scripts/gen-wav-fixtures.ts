@@ -11,7 +11,7 @@ import {
   makeStreamFromBytes,
   type FixtureExpectation,
 } from '../tests/fixtures/wav/stream-builder.js';
-import { isSttError, validateWavStream } from '../workers/api/src/providers/stt/index.js';
+import { isSttError, validateWavStream } from '../backend/workers/api/src/providers/stt/index.js';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(SCRIPT_DIR, '../tests/fixtures/wav');

@@ -30,8 +30,8 @@ import {
   WsEventSchema,
   type ErrorCode,
 } from '@vani/schema';
-import { ApiError } from '../../workers/api/src/middleware/error.js';
-import { createApp } from '../../workers/api/src/routes/index.js';
+import { ApiError } from '../../backend/workers/api/src/middleware/error.js';
+import { createApp } from '../../backend/workers/api/src/routes/index.js';
 import {
   attachWsCollector,
   createSession,

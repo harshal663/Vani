@@ -1,0 +1,4 @@
+
+> @vani/patient@1.0.0 typecheck /Users/piyush/Vani/apps/patient
+> tsc --noEmit
+

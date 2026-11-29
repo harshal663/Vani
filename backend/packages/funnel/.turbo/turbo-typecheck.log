@@ -1,0 +1,4 @@
+
+> @vani/funnel@1.0.0 typecheck /Users/piyush/Vani/packages/funnel
+> tsc --noEmit
+

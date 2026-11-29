@@ -1,0 +1,37 @@
+name: VANI Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      ENABLE_LIVE_STT: "false"
+      ENABLE_LIVE_TTS: "false"
+      ENABLE_LIVE_TRANSLATION: "false"
+      ENABLE_R2_CACHE: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript strict typecheck
+        run: npm run typecheck
+
+      - name: Verify frontend package purity (no Worker/Node/secret imports)
+        run: npm run verify:contracts
+
+      - name: Run unit, parser, acceptance, and security tests
+        run: npm test

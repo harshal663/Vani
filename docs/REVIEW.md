@@ -1,80 +1,61 @@
-# Vani Wave 3 Security, Safety, Conformance & Contract Review
+# Vani Wave 3 Security, Safety, Conformance & Contract Review (Phase P3 Post-Fix)
 
-Blocking findings: 0
-
-## Verification Snapshot (Round 2 Post-Fix)
-- `pnpm test`: **PASSED** (exit 0 across all 10 suites):
-  - `@vani/schema`: `2 passed (2)`
-  - `@vani/parser`: `8 passed (8)`
-  - `@vani/templates`: `148 passed (148)`
-  - `@vani/refine`: `72 passed (72)`
-  - `@vani/funnel`: `80 passed (80)`
-  - `@vani/api-client`: `11 passed (11)`
-  - `@vani/session-room`: `8 passed (8)`
-  - `@vani/api`: `77 passed | 1 skipped (78)` (`stt.test.ts`: 41 passed; 1 skipped opt-in live `MetaMuseStt` smoke because `META_API_KEY` is unset)
-  - `@vani/patient` (`test:logic`): `marathiTemplates.test.ts` & `patientModules.test.ts` passed
-  - Root `tests/`: `12 passed (12)` (`tests/negative/non-negotiables.test.ts` `9 passed`, `tests/contract/contract.test.ts` `3 passed`)
-- `pnpm -r --parallel typecheck`: **PASSED** across all 10 workspace projects (note: root `turbo` wrapper hits host `EPERM` reading `AppData\Roaming\turborepo\config.json`).
-- `pnpm -r --parallel lint`: **PASSED** across all 10 workspace projects (`next lint` zero warnings/errors + `tsc --noEmit`).
-- `pnpm contract:check`: **PASSED** (`OpenAPI contract verified: zero drift, all endpoints have examples.`).
-- `pnpm size:check`: **PASSED** (`api_gzip_kib=94.16`, `parser_gzip_kib=40.37`, `patient_gzip_kib=227.69`, `doctor_gzip_kib=359.98`).
-- `pnpm eval:refine`: **PASSED** (30 utterances: `RulesRefine` `factRecallPct=94`, `hallucinatedFactsCount=0`, `fidelityPassPct=100`, `fallbackRatePct=3.3`; `MockRefine` `factRecallPct=94`, `hallucinatedFactsCount=0`, `fidelityPassPct=100`, `fallbackRatePct=36.7`).
-- `pnpm e2e:demo`: **PASSED** (`E2E_DEMO_SUMMARY status=PASS transport=in-process-fetch-ws runs=2 lock_to_push_ms=16.91 refine_fallback_rate_mock=0.3333`).
-- `pnpm live:muse` & `pnpm live:gemini`: skipped cleanly (exit 0) with no `META_API_KEY` / `GEMINI_API_KEY`.
+**Summary:** `Blocking: 0` | `Non-blocking: 6`
 
 ---
 
-## Resolved Findings (Verified in Round 2)
+## Resolved Phase P2 Blocking Findings (Verified in Phase P3)
 
-- **`B-1` (`qa-agent`) — RESOLVED**: `tests/contract/contract.test.ts`, `tests/negative/non-negotiables.test.ts`, and `tests/helpers/worker-harness.ts` updated for 18 OpenAPI paths, 25 error codes, `Content-Length` on WAV `streamStt` requests, `503 STT_NOT_CONFIGURED`, and runbook checks. Root `tests/` now pass `12/12`.
-- **`B-2` (`qa-agent`) — RESOLVED**: `scripts/e2e-demo.ts:221-224` sets `content-length` on `Blob` bodies in `createInProcessTransport`, and lines `498`, `654`, `750` pass `Content-Length` to `patClient.streamStt`. `pnpm e2e:demo` Run A + Run B pass cleanly.
-- **`B-3` (`fe-patient`) — RESOLVED**: `apps/patient/src/lib/intakeConfirmState.ts:13-27` (`getChipConfirmControlsState`) disables only `isReRecordDisabled` (`retries >= maxRetries`) while keeping `isFallbackLocked: timedOutFallback`, so the 3rd recording (`retries === 2`) stays confirmable/editable (`apps/patient/src/components/TranscriptConfirmCard.tsx:139-144, 391-409`). `handleContinueUnconfirmed` (`apps/patient/src/App.tsx:799-849`) calls `speechService.confirmIntake` (`apps/patient/src/lib/speechService.ts:1022-1053`) to sync confirmation to D1. Unit assertions pass in `apps/patient/src/lib/__tests__/patientModules.test.ts:140-180`.
-- **`N-1` (`api-agent`) — RESOLVED**: `workers/api/src/safety/validate.ts:131-138` now enforces `getDrugTermsLower(drug).has(nameKey)` and throws `422 RX_UNKNOWN_DRUG` for arbitrary unrecognized `drugName` strings paired with a valid `drugId`. Covered by `workers/api/src/__tests__/api.test.ts:588-599`.
-- **`N-3` (`fe-doctor`) — RESOLVED**: `apps/doctor/app/patient/[id]/page.tsx:133-183, 392` (`buildAllergyAlertsFromBrief`) maps live `ClinicalBrief` (`fields.allergies` and `allergy`) into `patient.allergies` so intake-reported allergy conflicts surface in the Doctor override UI.
-- **`N-7` (`muse-agent`) — RESOLVED**: `workers/api/src/providers/stt/__tests__/stt.test.ts:278-309` adds explicit `OVER_32_MB_BYTES = 33_554_433` test verifying `413 STT_TOO_LONG` without invoking `fetch` in both `MockStt` and `MetaMuseStt`.
+- **`B-1` (`fe-patient`) — RESOLVED**: `apps/patient/src/lib/demoMode.ts:3-30` (`hasSessionQueryParam`, `isStandaloneDemoMode`, `shouldShowDemoLockButton`), `apps/patient/src/App.tsx:73-78,128-130,271-288,928-947,1086-1102,1157-1169`, and `apps/patient/src/screens/WaitingScreen.tsx:58-62,207-219` initialize `rx` to `EMPTY_RX` and gate `demo-lock-btn`, `handleJumpStage`, and `DemoDrawer` off whenever `liveSync`, `isTokenRoute`, or session query params (`/s/...`, `?s=`, `?token=`, `?sessionId=`, `?sid=`, `?sync=1`) are active. Verified by `apps/patient/src/lib/__tests__/patientModules.test.ts:187-235`.
+- **`B-2` (`api-agent`, `db-agent`) — RESOLVED**: `workers/api/src/routes/sessions.ts:1223-1476` and `workers/api/src/providers.ts:42,55` update legacy `POST /v1/sessions/:id/intake` to reject already-delivered intakes with `409 INVALID_STATE`, execute deterministic `rules` refine (`deterministicRefine: true`), run `detectUrgentFlags`, transition through `transitionIntake` (`REFINE_OK` -> `saveRefinedIntake` -> `CONFIRM_APPROVE` -> `repo.updateIntakeWithRevCheck`), and emit `intake.refine` + `intake.submitted` audit rows. Verified by `workers/api/src/routes/__tests__/legacy-intake.test.ts:137-220` (`2 passed`).
 
 ---
 
-## Remaining Findings Ranked by Severity
+## Prioritized Findings
 
-### BLOCKING
-
-None (`Blocking findings: 0`).
-
-### NON-BLOCKING
-
-1. **`N-2` (`muse-agent`, `ports-agent`, `qa-agent`) — Stale Wave 1 legacy provider files still present and wired in negative test**
-   - `workers/api/src/providers/factory.ts`, `workers/api/src/providers/index.ts`, `workers/api/src/providers/meta-muse-stt.ts`, `workers/api/src/providers/mock-stt.ts`, `workers/api/src/providers/passthrough-translate.ts`, and `workers/api/src/providers/null-tts.ts` are legacy Wave 1 copies superseded by `workers/api/src/providers.ts` + `providers/{stt,refine,translate,tts}/`.
-   - Production routes (`workers/api/src/routes/sessions.ts`) use `../providers.js` (safe), while `tests/negative/non-negotiables.test.ts` and `workers/api/src/providers/__tests__/providers.test.ts` still exercise legacy files. Remove legacy duplicates once tests migrate to `../providers.js`.
-
-2. **`N-4` (`fe-patient`, `orchestrator`) — DPDP disclosure text names `"Google Cloud Translation"` while `TRANSLATE_PROVIDER="pending"`**
-   - `apps/patient/src/lib/i18n.ts`, `apps/patient/src/lib/speechService.ts`, and `packages/schema/src/requests.ts` disclose `"Google Cloud Translation"` as a potential processor. Zero Google SDKs/calls exist in this build (`TRANSLATE_PROVIDER="pending"`), so align disclosure copy if translation stays non-Google or deferred.
-
-3. **`N-5` (`fe-doctor`) — Unauthenticated Next.js legacy bridge routes & hardcoded demo passcode fallback**
-   - `apps/doctor/app/api/sessions/route.ts`, `apps/doctor/app/api/sessions/[id]/route.ts`, `apps/doctor/app/api/consent/route.ts`, `apps/doctor/app/api/intake/route.ts`, `apps/doctor/app/api/teachback/route.ts`, and `apps/doctor/lib/cors.ts` expose unauthenticated in-memory endpoints with a fallback `Access-Control-Allow-Origin: http://localhost:5173`.
-   - `apps/doctor/lib/backendTransport.ts` auto-authenticates using `DEFAULT_DEMO_PASSCODE = 'vani-demo-2026'` whenever `NEXT_PUBLIC_API_BASE` is set. Gate both behind an explicit dev/demo flag outside local dev.
-
-4. **`N-6` (`api-agent`, `client-agent`) — Unused `CLINIC_PASSCODE_SALT` & WebSocket query-param token hygiene**
-   - `CLINIC_PASSCODE_SALT` (`workers/api/src/middleware/context.ts`) is unused in `workers/api/src/routes/clinics.ts` (unsalted SHA-256 comparison).
-   - WebSocket upgrade (`packages/api-client/src/client.ts`, `apps/patient/src/lib/speechService.ts`, `workers/api/src/middleware/auth.ts`) passes `token`/`sessionToken` in URL query parameters; ensure Cloudflare edge/access logs redact query strings.
+| Severity | Finding | File & Line Range | Owner |
+| --- | --- | --- | --- |
+| `NON-BLOCKING` | **`N-1` — Stale Wave 1 legacy provider files still present and referenced in tests**: `workers/api/src/providers/{factory,index,meta-muse-stt,mock-stt,passthrough-translate,null-tts}.ts` remain alongside modular `providers/{stt,refine,translate,tts}/`. Production routes safely import `../providers.js`, while `tests/negative/non-negotiables.test.ts` and `providers.test.ts` still import `providers/factory.js`. | `workers/api/src/providers/factory.ts:1-75`; `tests/negative/non-negotiables.test.ts:13` | `muse-agent`, `ports-agent`, `qa-agent` |
+| `NON-BLOCKING` | **`N-2` — DPDP disclosure text names `"Google Cloud Translation"` while `TRANSLATE_PROVIDER="pending"`**: Patient consent copy and schema default `disclosedProviders` mention Google Cloud Translation although zero Google translation/TTS SDKs or API calls exist in this build. | `apps/patient/src/lib/i18n.ts:201,360,519`; `apps/patient/src/lib/speechService.ts:110`; `packages/schema/src/requests.ts:22` | `fe-patient`, `orchestrator` |
+| `NON-BLOCKING` | **`N-3` — Unauthenticated Next.js bridge routes & hardcoded demo passcode auto-login**: `apps/doctor/app/api/*` expose unauthenticated in-memory session/consent/intake/teachback endpoints with `'http://localhost:5173'` fallback CORS, and `ensureDoctorAuth` auto-authenticates with `'vani-demo-2026'` whenever `NEXT_PUBLIC_API_BASE` is set without stored auth. Gate both behind an explicit dev/demo flag outside local development. | `apps/doctor/app/api/sessions/route.ts:1-11`; `apps/doctor/app/api/sessions/[id]/route.ts:18-157`; `apps/doctor/app/api/consent/route.ts:1-54`; `apps/doctor/app/api/intake/route.ts:1-38`; `apps/doctor/app/api/teachback/route.ts:1-124`; `apps/doctor/lib/cors.ts:14-25`; `apps/doctor/lib/backendTransport.ts:28-29,183-199`; `apps/doctor/app/login/page.tsx:22` | `fe-doctor` |
+| `NON-BLOCKING` | **`N-4` — Unused `CLINIC_PASSCODE_SALT` & WebSocket query-string token hygiene**: `CLINIC_PASSCODE_SALT` is declared in Worker `Env` but unused in `clinics.ts` (unsalted SHA-256 comparison). WebSocket upgrades carry `token`/`sessionToken` in URL query parameters; ensure Cloudflare access logs redact query strings. | `workers/api/src/middleware/context.ts:20`; `workers/api/src/routes/clinics.ts:37-38`; `workers/api/src/middleware/auth.ts:152-158`; `packages/api-client/src/socket.ts:177`; `apps/patient/src/lib/speechService.ts:321-329` | `api-agent`, `client-agent` |
+| `NON-BLOCKING` | **`N-5` — Reload during `awaiting_confirm` hydrates partial `funnelDraft.fields` locally**: `hydrateBridgeSession` reconstructs `funnelDraft.fields` from `GET /v1/sessions/:id/intake` with empty `associated`/`negatives`/`allergies`/`current_meds` because `GetIntakeResponseSchema` omits `fields`. Local `applyChipEdits` before confirm can temporarily drop non-complaint chips in UI (server D1 `POST /intake/confirm` still uses full `existing.fields`). | `apps/patient/src/App.tsx:207-234,702-721` | `fe-patient` |
+| `NON-BLOCKING` | **`N-6` — Unescaped closing XML tag in Gemini user prompt**: `formatPatientIntakeUserMessage` interpolates `transcript` and `followupAnswers` directly between `<patient_transcript>` / `<followup_answers>` tags without escaping literal `</patient_transcript>` strings (mitigated by system instruction, `responseSchema`, `checkRefine`, and strict LLM boundary isolation). | `packages/refine/src/prompt.ts:80-96` | `refine-agent` |
 
 ---
 
-## Security, Safety, LLM & Architecture Audit Summary
+## 9-Point Safety, Privacy & Architecture Audit Summary
 
-- **Safety (`rx/lock` & intake funnel)**:
-  - `VOICE_LOCK_PROHIBITED` (`403`) enforced at `workers/api/src/safety/validate.ts` and `apps/doctor/lib/dictationSource.ts`.
-  - `drugId` + `drugName` dictionary validation (`422 RX_UNKNOWN_DRUG`), `prn: true` + `slots` multiplier (`Math.max(1, item.slots.length)`), `rx_version`/`rx_item` `BEFORE UPDATE` immutability triggers (`migrations/0001_init.sql`), atomic `N+1` `Idempotency-Key` locking (`workers/api/src/db/repo.ts`), and deterministic `summary_400` (`packages/funnel/src/rx-summary.ts`).
-  - `INTAKE_STALE` (`409`), idempotent `(rev, decision, edits)` replay, 2-retry cap with confirmable 3rd attempt, and `120s` lazy `unconfirmed` timeout delivery (`maybeDeliverTimedOutIntake`) all verified end-to-end.
-- **LLM Boundary Isolation (`gemini-3.5-flash-lite`)**:
-  - **ZERO imports** of `@vani/refine` or `workers/api/src/providers/refine` from `rx.ts`, `safety/validate.ts`, `templates/composer.ts`, `templates/scorer.ts`, `templates/intake-mapper.ts`, `funnel/rx-summary.ts`, or `packages/parser/**`.
-  - `workers/api/src/providers/refine/gemini-refine.ts` uses plain HTTPS `fetch`, isolates patient text inside `<patient_transcript>`/`<followup_answers>` tags, enforces schema + 8 deterministic `checkRefine` checks, and falls back to `rulesRefine` (`source = 'rules'`) without logging raw text.
-- **PII, Auth, Logging & Retention**:
-  - Zero raw audio persistence, zero patient name/phone, SHA-256 `token_hash`, audited `intake.original_access`, `0 2 * * *` D1 + DO retention purge, and zero transcript/audio/secret logging.
-- **Worker CPU (~10 ms) & Streaming**:
-  - `validateWavStream` peeks `<=4 KB` via `ReadableStreamDefaultReader`; `MetaMuseStt` streams multipart bodies with `duplex: 'half'`. Zero `arrayBuffer()`, `text()`, `blob()`, or base64 buffering on audio in `workers/api/src` or `workers/session-room/src`.
-- **KV, CORS, HMAC & Google Deferral**:
-  - `CONFIG_KV` holds only versioned catalog/template payloads (`ETag`/`304`); strict `ALLOWED_ORIGINS` CORS (`403 FORBIDDEN`); `TTS_ENABLED="false"`, `TRANSLATE_PROVIDER="pending"`, `POST /v1/tts` -> `501 NOT_INTEGRATED`, zero Google SDKs/dependencies.
+1. **Safety Lock & Server-Side Revalidation**:
+   - `POST /v1/sessions/:id/rx/lock` (`workers/api/src/routes/rx.ts:20-173`) enforces doctor auth, `Idempotency-Key` (`409 IDEMPOTENCY_CONFLICT`), and `validateLockedPrescription` (`workers/api/src/safety/validate.ts:78-232`): `403 VOICE_LOCK_PROHIBITED` for `triggerSource === 'voice'`, dictionary `drugId` + `drugName` verification (`422 RX_UNKNOWN_DRUG`), `allowedForms`, `allowedStrengths` (`422 RX_INVALID_STRENGTH`), `maxDailyMg` with `Math.max(1, item.slots.length)` for PRN (`422 RX_DOSE_EXCEEDS_LIMIT`), and duplicate/allergy acknowledgements (`422 RX_WARNING_UNACKNOWLEDGED`).
+   - Doctor UI (`apps/doctor/app/patient/[id]/page.tsx:577-614,784-794,949-1012` & `apps/doctor/lib/dictationSource.ts:22-32,125-164`) blocks voice-lock phrases locally (`VOICE_LOCK_PROHIBITED`) and maps `ClinicalBrief` allergies via `buildAllergyAlertsFromBrief` (`page.tsx:142-192,402`).
+2. **Rx Immutability & Version Isolation**:
+   - D1 `rx_version` and `rx_item` `BEFORE UPDATE` triggers (`migrations/0001_init.sql:173-183`), atomic `N+1` locking (`workers/api/src/db/repo.ts:887-1004`), and `GET /rx/latest` (`ORDER BY version DESC LIMIT 1`) enforce immutability on the backend. On the frontend, `demoMode.ts` + `App.tsx` + `WaitingScreen.tsx` ensure live/token sessions initialize `rx` to `EMPTY_RX` and hide `demo-lock-btn` and `DemoDrawer` (`B-1` resolved).
+3. **Funnel State Machine**:
+   - `packages/funnel/src/intake-machine.ts:140-387` enforces `recorded -> transcribed -> awaiting_confirm -> delivered`, `INTAKE_STALE` (`409`) on older `rev`, idempotent `(rev, decision)` replay, 2-retry cap, and `120s` timeout. `workers/api/src/routes/sessions.ts:867-1148` + `repo.updateIntakeWithRevCheck` (`repo.ts:670-797`) enforce optimistic `WHERE session_id = ? AND rev = ?`. Legacy `POST /v1/sessions/:id/intake` (`sessions.ts:1223-1476`) now routes through deterministic `rules` refine, `detectUrgentFlags`, `transitionIntake`, and `updateIntakeWithRevCheck`, blocking overwrite of delivered intakes (`B-2` resolved). `TeachBackScreen.tsx:242-258,320-371` + `teachbackState.ts:178-373` guard against stale `rxVersion` and duplicate submits.
+4. **LLM Boundary Isolation & Prompt Injection**:
+   - **Zero imports** of `@vani/refine` or `providers/refine` in `packages/parser/**`, `packages/templates/**`, `packages/funnel/**`, `workers/api/src/safety/**`, `workers/api/src/routes/rx.ts`, or `/teachback`.
+   - `workers/api/src/providers/refine/gemini-refine.ts:15-199` uses plain HTTPS `fetch` (`gemini-3.5-flash-lite`), `responseSchema`, `checkRefine` (8 deterministic checks), and falls back to `rulesRefine` (`source = 'rules'`). Patient text is tagged as untrusted data (`packages/refine/src/prompt.ts:7,80-96`; **see `N-6`**).
+5. **Fallback Information Preservation**:
+   - `RulesRefine` (`packages/refine/src/rules-refine.ts:281-307`) preserves lost numbers, drugs, and negations on `300`-grapheme compaction. `PendingTranslate` (`workers/api/src/providers/translate/pending-translate.ts`) and `unconfirmed` timeout (`sessions.ts:236-307`) preserve full Marathi brief, chips, and urgent flags. (**See `N-5`** for patient reload hydration.)
+6. **PII, Auth, Logging & Legacy Routes**:
+   - Zero raw audio, patient name, or phone stored (`migrations/0001_init.sql`); patient tokens SHA-256 hashed (`token_hash`); `intake.original_access` audited (`repo.ts:845-885`); only `console.error('Unhandled API error:', ...)` in `workers/api/src/middleware/error.ts:140`. (**See `N-3`** for `apps/doctor/app/api/*` and demo passcode fallback.)
+7. **Worker CPU (~10 ms) & Streaming**:
+   - `validateWavStream` (`workers/api/src/providers/stt/wav-validator.ts:239-372`) peeks `<=4 KB` via `ReadableStreamDefaultReader`; `MetaMuseStt` (`workers/api/src/providers/stt/meta-muse-stt.ts:59-155,434`) streams multipart `ReadableStream` with `duplex: 'half'`. Zero `arrayBuffer()`, `text()`, `blob()`, or base64 buffering on audio in `workers/api/src` or `workers/session-room/src`.
+8. **KV, CORS & Tokens**:
+   - `CONFIG_KV` (`workers/api/src/routes/catalog.ts`) caches only versioned catalog/templates with `ETag`/`304`; `corsMiddleware` (`workers/api/src/middleware/cors.ts`) enforces strict `ALLOWED_ORIGINS` (`403 FORBIDDEN`). (**See `N-4`** for `CLINIC_PASSCODE_SALT` & WS query token.)
+9. **TTS & Google Deferral**:
+   - `TTS_ENABLED="false"`, `TRANSLATE_PROVIDER="pending"` (`wrangler.toml:12-13`), `POST /v1/tts` -> `501 NOT_INTEGRATED` (`workers/api/src/routes/tts.ts:8-15`), `createTtsProvider` rejects `TTS_ENABLED=true`, and zero Google SDKs exist in any `package.json`. (**See `N-2`** for DPDP copy.)
+
+---
+
+## Verification Snapshot (Phase P3 Post-Fix)
+
+- `pnpm --filter @vani/api test`: **PASSED** (`8` test files, `79 passed | 1 skipped (80)`, including `legacy-intake.test.ts` `2 passed`; `stt.test.ts` live `MetaMuseStt` smoke skipped without `META_API_KEY`)
+- `pnpm --filter @vani/patient test` (`test:logic`): **PASSED** (3 test scripts passed: `marathiTemplates.test.ts`, `patientModules.test.ts`, `teachbackReducer.test.ts`)
+- `pnpm --filter @vani/api typecheck` & `pnpm --filter @vani/patient typecheck`: **PASSED**
+- `pnpm vitest run --config tests/vitest.config.ts`: **PASSED** (`3` test files, `17 passed (17)`)
+- Phase P2 full suite baseline (`pnpm test`, `pnpm --filter @vani/doctor test` `3/3`, `pnpm -r --parallel typecheck`, `pnpm -r --parallel lint`, `pnpm contract:check`, `pnpm size:check`, `pnpm eval:refine`, `pnpm e2e:demo`) **PASSED**; `pnpm live:muse` & `pnpm live:gemini` skipped cleanly without API keys.
 
 ---
 
@@ -94,18 +75,4 @@ Source specs and test suites checked directly: `docs/PROVIDERS/meta-muse.md`, `w
 | `MU-8` | Race-safe per-session `MAX_STT_SECONDS_PER_SESSION` DO budget | `workers/session-room/src/__tests__/session-room.test.ts` — `enforces race-safe STT audio budget under concurrent /stt-budget calls and persists across hibernation`; `workers/api/src/__tests__/api.test.ts` — `enforces DO STT_BUDGET_EXCEEDED...` | **PASS** |
 | `MU-9` | Browser `encodeWav16k` & `startWavCapture` (mono, 16 kHz resample, RMS silence trim, Safari prefix) | `packages/api-client/src/__tests__/client.test.ts` — `produces golden 44-byte RIFF/WAVE header with little-endian PCM16 clamping`, `downmixes stereo and resamples synthetic 44.1 kHz and 48 kHz sine waves to 16 kHz`, `captures with recommended constraints, trims silence, and auto-stops after 2s trailing RMS silence` | **PASS** |
 | `MU-10` | Normalization (NFC, zero-width strip, Devanagari->ASCII digits, `turns[]`, `detectedLanguage`) | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `normalizes NFC, strips zero-width chars, maps Devanagari digits, and preserves raw text/turns`, `MockStt resolves all utterances.json keys plus mr/hi/en/mixed/Devanagari drug built-ins` | **PASS** |
-| Constraint: `rate` | Accepts `16000 Hz` & `24000 Hz`; rejects `44100 Hz` (`STT_BAD_AUDIO:rate`) | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixtures `valid-16k-mono-pcm16`, `valid-24k-mono-pcm16`, `44100hz` | **PASS** |
-| Constraint: `channels` | Accepts mono (`1`); rejects stereo (`2`, `STT_BAD_AUDIO:channels`) | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixture `stereo` | **PASS** |
-| Constraint: `bit depth` | Accepts `16`-bit PCM; rejects `8`-bit (`STT_BAD_AUDIO:bit_depth`) | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixture `pcm8` | **PASS** |
-| Constraint: `container` | Accepts `RIFF/WAVE` `audioFormat=1` + `LIST`/`JUNK` `<=4 KB`; rejects `float32`, truncated, WebM, `>4 KB` headers, missing `Content-Length` | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixtures `valid-with-LIST-chunk`, `float32`, `truncated-header`, `webm-bytes-named-wav`, `rejects WAV whose metadata chunks push data beyond 4 KB peek limit`, `enforces maxAudioSeconds cap and required Content-Length` | **PASS** |
-| Constraint: `32 MB` | Max `32 MB` (`33,554,432` bytes); `31-MB-boundary` accepted; `33,554,433` bytes -> `413 STT_TOO_LONG` | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixture `31-MB-boundary`; `rejects Content-Length = 33_554_433 (1 byte over 32 MB) with 413 STT_TOO_LONG in MockStt and MetaMuseStt without calling fetch` | **PASS** |
-| Constraint: `10 minutes` | Max `600 s` Muse cap (`11-minutes` 660 s -> `413 STT_TOO_LONG`), plus `90 s`/`20 s` endpoint caps | `workers/api/src/providers/stt/__tests__/stt.test.ts` — fixture `11-minutes`, `enforces maxAudioSeconds cap and required Content-Length`; `workers/api/src/__tests__/api.test.ts` — `enforces DO STT_BUDGET_EXCEEDED...` (25s teachback -> 413) | **PASS** |
-| Constraint: `auth` | `Authorization: Bearer <META_API_KEY>`; missing -> `503`; `401`/`403` -> `502 STT_UNAUTHORIZED` | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `throws STT_NOT_CONFIGURED (503) when META_API_KEY is missing`, `maps 401/403 to STT_UNAUTHORIZED (502) with zero retries` | **PASS** |
-| Constraint: `endpoint` | `POST https://api.meta.ai/v1/asr/transcribe`, model `muse-voice-transcribe-1.0` | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `sends STT_LANGUAGES and deterministic keywords in multipart request JSON` | **PASS** |
-| Constraint: `language bias` | `request.languageBias` sent as English language names; unrecognized name fallback behavior on live API | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `sends STT_LANGUAGES and deterministic keywords in multipart request JSON` (unit); live unrecognized-name probe in `scripts/live-muse.ts` | **UNVERIFIED-LIVE** *(unit wiring PASS; live fallback unverified without `META_API_KEY`)* |
-| Constraint: `keyword bias` | `request.keywords` sorted, capped at `50` / `64` chars; live upstream hard limit probe | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `buildKeywords is deterministic...`, `sends STT_LANGUAGES...` (unit); live probe in `scripts/live-muse.ts` | **UNVERIFIED-LIVE** *(unit wiring PASS; upstream hard cap unverified without `META_API_KEY`)* |
-| Constraint: `streaming` | Multipart `ReadableStream` (`duplex: 'half'`), zero audio buffering | `workers/api/src/providers/stt/__tests__/stt.test.ts` — all 13 `[MetaMuseStt] handles fixture "*" with streaming fetch` tests (`expect(init?.body).toBeInstanceOf(ReadableStream)` + buffer traps); `scripts/e2e-demo.ts` Run A+B pass | **PASS** |
-| Constraint: `timeouts` | `15 s` (`DEFAULT_MUSE_TIMEOUT_MS = 15_000`) `AbortController` timeout | `workers/api/src/providers/stt/__tests__/stt.test.ts` — `never leaks upstream body on repeated 500 and honors AbortController timeout` | **PASS** |
-| Constraint: `errors` | `STT_*` `problem+json` alignment across `errors.md`, `MetaMuseStt`, and contract tests | `workers/api/src/providers/stt/__tests__/stt.test.ts`, `workers/api/src/__tests__/api.test.ts`, `tests/contract/contract.test.ts` (`produces valid application/problem+json for every error code in docs/CONTRACTS/errors.md`), `tests/negative/non-negotiables.test.ts` | **PASS** |
-| `MU-11` | Opt-in live Meta Muse conformance suite (`pnpm live:muse`) | `scripts/live-muse.ts` — skipped cleanly (`META_API_KEY` absent, no real samples in `tests/live/samples/`) | **UNVERIFIED-LIVE** |
-| Marathi accuracy | Median normalized Devanagari CER `<= 0.15` on real `mr-IN` / code-switched clinic audio (`tests/live/report.md`) | `scripts/live-muse.ts` — not run (`META_API_KEY` and clinic WAV recordings absent per `docs/PROVIDERS/meta-muse.md`) | **UNVERIFIED-LIVE** |
+| `MU-11` | Opt-in live Meta Muse conformance suite (`pnpm live:muse`) | `scripts/live-muse.ts` — skipped cleanly (`META_API_KEY` absent) | **UNVERIFIED-LIVE** |

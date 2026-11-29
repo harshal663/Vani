@@ -23,10 +23,11 @@
 | `apps/doctor/components/WalkInModal.tsx` | Modal form for registering walk-in patients into the outpatient queue. | WalkInModal, WalkInModalProps |
 | `apps/doctor/context/QueueContext.tsx` | Doctor queue state provider syncing Worker /v1 dashboard & sessions with seamless local fallback. | CompleteConsultationOptions, IntakeStatusInfo, QueueProvider, TeachbackMissedMedicine, TeachbackStatusInfo, useQueue |
 | `apps/doctor/hooks/useAudioWaveform.ts` | source module | AudioWaveformError, UseAudioWaveformReturn, useAudioWaveform |
-| `apps/doctor/hooks/useVoiceDictation.ts` | source module | UseVoiceDictationOptions, UseVoiceDictationReturn, VoiceCommand, VoiceDictationError, useVoiceDictation |
+| `apps/doctor/hooks/useVoiceDictation.ts` | Browser Web Speech API hook for en-IN clinical dictation and voice-lock command interception. | UseVoiceDictationOptions, UseVoiceDictationReturn, VoiceCommand, VoiceDictationError, useVoiceDictation |
+| `apps/doctor/lib/__tests__/doctorSafety.test.ts` | Unit tests for doctor Safety Lock voice prohibition, spoken edit diff+undo, and red-flag/warning lock gating. | - |
 | `apps/doctor/lib/backendTransport.ts` | Worker /v1 API transport, localStorage auth/session/draft persistence, and snapshot adapters for @vani/doctor. | StoredBackendSession, StoredDoctorAuth, StoredDoctorDraft, StoredLockedRxSummary, SyncedBackendSession, clearDoctorAuth, clearDoctorDraft, createDoctorApiClient, deriveTeachbackSummaryFromWorkerResults, ensureDoctorAuth, exportClinicDashboardCsv, fetchClinicDashboard, fetchLatestSessionRx, fetchSessionSnapshot, getAllLockedRxSummaries, getAllSessionMappings, getConfiguredApiBase, getIntakeOriginal, getLockedRxSummary, getMappedBackendSession, getStoredDoctorAuth, isAuthExpired, isBackendEnabled, isOfflineOrNetworkError, loadDoctorDraft, lockSessionPrescription, loginClinic, mapClinicalBriefToIntakePayload, mapTeachbackResultsToRecords, saveDoctorAuth, saveDoctorDraft, saveLockedRxSummary, saveMappedBackendSession, syncOrCreateBackendSession |
 | `apps/doctor/lib/cors.ts` | source module | buildCorsHeaders, corsOptionsResponse, jsonWithCors |
-| `apps/doctor/lib/dictationSource.ts` | Wispr Flow TextAreaSource wrapper with 400ms debounced @vani/parser parsing, spoken edits, undo, and voice-lock guard. | DEFAULT_PARSE_DEBOUNCE_MS, DebouncedPrescriptionParser, DictationProcessingResult, VOICE_LOCK_BLOCKED_MESSAGE, bindWisprTextArea, createDebouncedPrescriptionParser, medicationItemToSegmentText, parsedCardToMedicationItem, parsedCardsToMedicationItems, processDictationText, validateMedicationItemsWithParser |
+| `apps/doctor/lib/dictationSource.ts` | Wispr Flow TextAreaSource wrapper with 400ms debounced @vani/parser parsing, spoken edits, undo, and voice-lock guard. | DEFAULT_PARSE_DEBOUNCE_MS, DebouncedPrescriptionParser, DictationProcessingResult, SafetyLockEvaluation, VOICE_LOCK_BLOCKED_MESSAGE, VOICE_LOCK_COMMAND_REGEX, bindWisprTextArea, createDebouncedPrescriptionParser, detectVoiceApprovalCommand, evaluateSafetyLockState, medicationItemToSegmentText, parsedCardToMedicationItem, parsedCardsToMedicationItems, processDictationText, undoSpokenEditCards, validateMedicationItemsWithParser |
 | `apps/doctor/lib/mockPatients.ts` | source module | AllergyAlert, INITIAL_PATIENTS, MedicationItem, PatientRecord, PatientStatus, SimulatedDictationScript |
 | `apps/doctor/lib/sessionBridge.ts` | source module | KNOWN_PATIENT_IDS, MissedMedicineRecord, PatientDoseSlot, PatientFoodRelation, PatientIntakePayload, PatientMedForm, PatientRxItem, PatientRxVersion, SessionLanguage, SessionRecord, SessionSummaryItem, TeachbackAnswer, TeachbackOutcome, TeachbackRecord, TeachbackSessionStatus, TeachbackSummary, convertDoctorMedsToPatientRx, deleteSession, getAllSessionSummaries, getOrCreateSession, getSession, getSessionStore, setSessionConsent, setSessionIntake, updateSessionTeachbackSummary, upsertSessionRx, upsertSessionRxFromMeds, upsertSessionTeachback |
 | `apps/doctor/next-env.d.ts` | source module | - |
@@ -41,10 +42,10 @@
 | `apps/patient/open-next.config.ts` | OpenNext Cloudflare adapter configuration for @vani/patient. | default |
 | `apps/patient/src/App.tsx` | Root patient PWA orchestrating consent, 3-step intake + chip confirmation funnel, WS sync, care plan, and teach-back. | App, AppProps, default |
 | `apps/patient/src/components/DemoDrawer.tsx` | source module | DemoDrawer |
-| `apps/patient/src/components/EscalationCard.tsx` | source module | EscalationCard, EscalationCardProps, MissedMedicineItem, default |
+| `apps/patient/src/components/EscalationCard.tsx` | Pharmacist/doctor escalation card shown when one or more medicines need follow-up. | EscalationCard, EscalationCardProps, MissedMedicineItem, default |
 | `apps/patient/src/components/LanguageSwitcher.tsx` | Patient language switcher supporting mr-IN, hi-IN, and en-IN locales. | LanguageSwitcher, LanguageSwitcherProps, PatientLanguage, default |
 | `apps/patient/src/components/MedicineCard.tsx` | Medicine card rendering deterministic @vani/templates sentences, SunMoonStrip, and WhatsApp share URLs. | FoodRelationIcon, MedFormIcon, MedicineCard, buildLocalizedWhatsAppShareUrl, formatDigits, formatMedicineInstruction, formatSlotsText, formatTeachbackQuestion |
-| `apps/patient/src/components/ReminderSetup.tsx` | source module | ReminderSetup, ReminderSetupProps, default |
+| `apps/patient/src/components/ReminderSetup.tsx` | Post-teach-back daily dose schedule reminder setup with browser notifications and ICS export. | ReminderSetup, ReminderSetupProps, default |
 | `apps/patient/src/components/SkeletonLoader.tsx` | source module | SkeletonLoader, SkeletonLoaderProps, default |
 | `apps/patient/src/components/SunMoonStrip.tsx` | Morning, afternoon, and night dose slot strip with optional interactive teach-back selection. | SunMoonStrip |
 | `apps/patient/src/components/SyncBanner.tsx` | source module | SyncBanner, SyncBannerProps, default |
@@ -55,12 +56,15 @@
 | `apps/patient/src/hooks/useSpeechPlayback.ts` | source module | UseSpeechPlaybackResult, useSpeechPlayback |
 | `apps/patient/src/lib/__tests__/marathiTemplates.test.ts` | source module | - |
 | `apps/patient/src/lib/__tests__/patientModules.test.ts` | source module | - |
+| `apps/patient/src/lib/__tests__/teachbackReducer.test.ts` | Unit tests for the synchronous teachbackReducer state machine across 1..N medicines, double-taps, stale responses, and Rx amendments. | - |
+| `apps/patient/src/lib/demoMode.ts` | Pure gating helpers ensuring standalone demo controls never expose mock Rx or stage jumps on live/token sessions. | hasSessionQueryParam, isStandaloneDemoMode, shouldShowDemoLockButton |
 | `apps/patient/src/lib/i18n.ts` | Patient UI localization bundles (mr/hi/en) with LangCode (mr-IN/hi-IN/en-IN) mapping helpers. | LANGUAGE_TO_CODE, Language, TRANSLATIONS, TranslationBundle, fromLangCode, isDevanagari, toLangCode, toShortLang |
 | `apps/patient/src/lib/icsGenerator.ts` | source module | IcsMedicineInput, downloadPrescriptionICS, generatePrescriptionICS |
+| `apps/patient/src/lib/intakeConfirmState.ts` | Pure state helpers for patient intake chip-confirmation retry limits and timeout fallback. | getChipConfirmControlsState, isIntakeFallbackTimedOut |
 | `apps/patient/src/lib/marathiTemplates.ts` | source module | CONSENT_SPOKEN_TEXT, CONSENT_VERSION, DURATION_CHIPS, FOOD_LABELS, FORM_LABELS, INTAKE_PROMPTS, SLOT_LABELS, SYMPTOM_OPTIONS, SymptomOption, TEACHBACK_FEEDBACK, buildMedicineInstructionMr, buildTeachbackQuestionMr, buildWhatsAppShareUrl, evaluateTeachback, extractChiefSymptoms, extractQ1Details, extractQ2Details, formatTimingMr, normalizeSlots, parseTeachbackTranscript, toMarathiDigits |
 | `apps/patient/src/lib/mockData.ts` | source module | DEMO_TRANSCRIPT_PRESETS, DemoTranscriptPreset, MOCK_RX_MEERA, MOCK_RX_V1, MOCK_RX_V2 |
 | `apps/patient/src/lib/speechService.ts` | Patient speech capture (MU-9 WAV), browser TTS fallback, offline care-plan cache, and VaniApiClient/WS transport. | BackendConfigOverrides, MissedMedicinePayload, PostTeachbackPayload, ResolvedBackendConfig, SessionUpdateHandlers, SpeechCallbacks, SpeechService, cacheCarePlanOffline, clearOfflineCarePlan, detectLiveSyncFromUrl, mapPrescriptionVersionToRx, readOfflineCarePlan, resolveBackendConfig, speechService |
-| `apps/patient/src/lib/teachbackState.ts` | source module | TeachbackPostView, TeachbackSessionNextStatus, TeachbackStepTransition, TeachbackUiPhase, resolveTeachbackAttempt |
+| `apps/patient/src/lib/teachbackState.ts` | Deterministic teach-back reducer state machine and 2-strike attempt transition helpers. | TeachbackAction, TeachbackPostView, TeachbackReducerState, TeachbackSessionNextStatus, TeachbackStepPhase, TeachbackStepTransition, TeachbackUiPhase, areSameItemIds, createInitialTeachbackState, resolveTeachbackAttempt, teachbackReducer |
 | `apps/patient/src/screens/CarePlanScreen.tsx` | Patient care-plan screen displaying locked Rx cards, reviewed template sentences, audio-coming-later badge, and WhatsApp share. | CarePlanScreen |
 | `apps/patient/src/screens/ConsentScreen.tsx` | Patient DPDP consent screen with voice playback, provider disclosure, and 1-tap accept. | ConsentScreen |
 | `apps/patient/src/screens/IntakeScreen.tsx` | Patient symptom intake screen supporting 3-step voice capture, tap fallback, and interactive chip confirmation. | IntakeScreen |
@@ -118,17 +122,22 @@
 | `packages/templates/src/scorer.ts` | Deterministic Marathi/Hindi/English teach-back scorer with NFC, digit, negation, and contradiction handling. | ScoreTeachbackInput, ScoreTeachbackOutput, parseTeachbackTranscript, scoreTeachbackAnswer |
 | `packages/templates/vitest.config.ts` | Vitest configuration resolving workspace sibling @vani/schema and zod. | default |
 | `scripts/dev.mjs` | Start local Vani API Worker, doctor Next.js console, and patient Next.js PWA together. | - |
-| `scripts/e2e-demo.ts` | Automated Granny-to-Granny end-to-end demo script against an in-process HTTP+WS Worker server. | dashboard |
+| `scripts/e2e-demo.ts` | Automated Granny-to-Granny end-to-end demo script against an in-process HTTP+WS Worker server. | - |
 | `scripts/eval-refine.ts` | Offline evaluation harness comparing RulesRefine and MockRefine across refine-eval.json and optional live transcript fixtures. | - |
 | `scripts/gen-openapi.ts` | Generate or verify docs/CONTRACTS/openapi.yaml from @vani/schema. | - |
 | `scripts/gen-repo-map.ts` | Generate deterministic sorted REPO_MAP.md from source file headers and exports. | - |
 | `scripts/gen-wav-fixtures.ts` | Generate deterministic WAV test fixtures under tests/fixtures/wav and verify streaming validation. | - |
 | `scripts/live-gemini.ts` | Opt-in live Gemini 3.5 Flash-Lite evaluation script (exits 0 cleanly when GEMINI_API_KEY is absent). | - |
 | `scripts/live-muse.ts` | Opt-in live Meta Muse Voice Transcribe accuracy (CER) and conformance probe script. | - |
-| `scripts/size-check.ts` | Measure gzipped bundle sizes for @vani/api, @vani/patient, and @vani/doctor against Cloudflare Worker thresholds. | - |
+| `scripts/size-check.ts` | Measure gzipped bundle sizes for @vani/api, @vani/parser, @vani/patient, and @vani/doctor against Cloudflare Worker thresholds. | - |
 | `tests/contract/contract.test.ts` | Contract tests validating all /v1 endpoints, problem+json error codes, WebSocket events, and openapi.yaml against @vani/schema. | - |
+| `tests/contract/loop-guard.test.ts` | Vitest negative test proving C4 assertLoopBound throws deterministically when loop bounds are exceeded. | - |
+| `tests/e2e/doctor-smoke.spec.ts` | Deterministic Playwright two-context doctor smoke spec covering live confirming, urgent/pending brief, audited original, dictation, Vani edit, voice lock guard, manual lock, and teach-back follow-up. | - |
+| `tests/e2e/e2e-harness.ts` | Shared Next.js + In-Process Worker + WebSocket route harness and C4 loop-bound guard for Playwright E2E smoke specs. | InMemoryKvMock, NodeSqliteD1Shim, REPO_ROOT, SmokeAppServers, SmokeWorkerEnvOptions, assertLoopBound, attachInProcessWorkerRoutes, createInProcessWorkerEnv, createWorkerSession, getFreePort, loginDemoDoctor, readWavFixture, startNextAppServer, startSmokeServers, waitForNextReady |
+| `tests/e2e/loop-guard.spec.ts` | Playwright negative test proving C4 assertLoopBound throws deterministically when loop bounds are exceeded. | - |
+| `tests/e2e/patient-smoke.spec.ts` | Deterministic Playwright patient smoke spec covering consent, Mock STT, chip confirm/edit/retry, WS care plan, and 3-med teach-back escalation. | - |
 | `tests/fixtures/wav/stream-builder.ts` | Deterministic WAV fixture bytes and chunked ReadableStream builders for all 13 test fixtures. | ELEVEN_MINUTES_DATA_BYTES, ELEVEN_MINUTES_TOTAL_BYTES, FixtureExpectation, THIRTY_ONE_MB_DATA_BYTES, THIRTY_ONE_MB_TOTAL_BYTES, THIRTY_ONE_MB_TRAILING_JUNK_PAYLOAD, WavHeaderParams, buildChunk, buildDeterministicLargeFixtureStream, buildDeterministicPcm16, buildDeterministicWavBytes, buildWavHeader, makeStreamFromBytes |
-| `tests/helpers/worker-harness.ts` | Shared in-process Worker test harness using node:sqlite D1, KV mock, and InMemorySessionRoomNamespace. | InMemoryKvMock, NodeSqliteD1Shim, REPO_ROOT, WorkerHarness, attachWsCollector, createSession, createWorkerHarness, loginDoctor, makeWavStream |
+| `tests/helpers/worker-harness.ts` | Shared in-process Worker test harness using node:sqlite D1, KV mock, and InMemorySessionRoomNamespace. | InMemoryKvMock, NodeSqliteD1Shim, REPO_ROOT, WorkerHarness, attachWsCollector, createSession, createWorkerHarness, loginDoctor, makeWavBytes, makeWavPayload, makeWavStream, wavContentLengthHeader |
 | `tests/negative/non-negotiables.test.ts` | Negative and non-negotiable invariant tests for privacy, Google-free deps, Rx safety/immutability, and provider decoupling. | - |
 | `tests/vitest.config.ts` | Vitest configuration for root contract and negative tests resolving all workspace packages. | default |
 | `workers/api/src/__tests__/api.test.ts` | Comprehensive Phase B integration, safety validation, WebSocket DO, KV cache, security, and cron purge tests for @vani/api. | - |
@@ -174,6 +183,7 @@
 | `workers/api/src/providers/tts/index.ts` | Barrel exports for modular TTS ports, NullTts adapter, and env factory. | - |
 | `workers/api/src/providers/tts/null-tts.ts` | Null TtsPort adapter used when TTS_ENABLED=false; always throws TtsNotIntegratedError (501). | NullTts |
 | `workers/api/src/providers/tts/ports.ts` | Port interface and error contract for deferred TTS providers. | TtsNotIntegratedError, TtsPort, TtsSynthesizeResult |
+| `workers/api/src/routes/__tests__/legacy-intake.test.ts` | Regression tests for B-2 verifying legacy POST /v1/sessions/:id/intake goes through rules refine, urgent flag detection, and rev-checked delivery. | - |
 | `workers/api/src/routes/__tests__/v2-stubs.test.ts` | Unit tests for Wave 1 v2 route stubs, catalog languages, health bindings, and error Retry-After headers. | - |
 | `workers/api/src/routes/catalog.ts` | Drug dictionary and multi-language template library catalog routes backed by isolate Map + CONFIG_KV read-through cache with ETag/304. | catalogRoutes, clearCatalogCache, getDictionaryPayload, getTemplatePayload, resolveCurrentDictionaryVersion, resolveCurrentTemplateVersion |
 | `workers/api/src/routes/clinics.ts` | Clinic passcode login route handler backed by D1 clinic/doctor lookup and HMAC-SHA256 tokens. | clinicRoutes |

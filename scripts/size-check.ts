@@ -75,7 +75,7 @@ function measureNextApp(appName: 'patient' | 'doctor'): {
   rawKiB: number;
   gzipKiB: number;
 } {
-  const appDir = resolve(REPO_ROOT, 'apps', appName);
+  const appDir = resolve(REPO_ROOT, 'frontend', appName);
   const openNextDir = join(appDir, '.open-next');
   const nextServerDir = join(appDir, '.next/server');
 
@@ -83,10 +83,10 @@ function measureNextApp(appName: 'patient' | 'doctor'): {
   let basis: string;
   if (existsSync(openNextDir)) {
     targetDir = openNextDir;
-    basis = `apps/${appName}/.open-next (server/worker artifacts)`;
+    basis = `frontend/${appName}/.open-next (server/worker artifacts)`;
   } else if (existsSync(nextServerDir)) {
     targetDir = nextServerDir;
-    basis = `apps/${appName}/.next/server (compiled Next.js server artifacts)`;
+    basis = `frontend/${appName}/.next/server (compiled Next.js server artifacts)`;
   } else {
     throw new Error(
       `No built artifacts found for @vani/${appName}. Expected .open-next or .next/server. Run pnpm build first.`
@@ -119,7 +119,7 @@ async function measureApiWorker(): Promise<{
 
   try {
     await esbuild.build({
-      entryPoints: [resolve(REPO_ROOT, 'workers/api/src/index.ts')],
+      entryPoints: [resolve(REPO_ROOT, 'backend/workers/api/src/index.ts')],
       bundle: true,
       minify: true,
       format: 'esm',
@@ -128,12 +128,12 @@ async function measureApiWorker(): Promise<{
       conditions: ['workerd', 'worker', 'browser', 'module'],
       external: ['cloudflare:*', 'node:*'],
       alias: {
-        '@vani/funnel': resolve(REPO_ROOT, 'packages/funnel/src/index.ts'),
-        '@vani/parser': resolve(REPO_ROOT, 'packages/parser/src/index.ts'),
-        '@vani/refine': resolve(REPO_ROOT, 'packages/refine/src/index.ts'),
-        '@vani/schema': resolve(REPO_ROOT, 'packages/schema/src/index.ts'),
-        '@vani/session-room': resolve(REPO_ROOT, 'workers/session-room/src/index.ts'),
-        '@vani/templates': resolve(REPO_ROOT, 'packages/templates/src/index.ts'),
+        '@vani/funnel': resolve(REPO_ROOT, 'backend/packages/funnel/src/index.ts'),
+        '@vani/parser': resolve(REPO_ROOT, 'backend/packages/parser/src/index.ts'),
+        '@vani/refine': resolve(REPO_ROOT, 'backend/packages/refine/src/index.ts'),
+        '@vani/schema': resolve(REPO_ROOT, 'backend/packages/schema/src/index.ts'),
+        '@vani/session-room': resolve(REPO_ROOT, 'backend/workers/session-room/src/index.ts'),
+        '@vani/templates': resolve(REPO_ROOT, 'backend/packages/templates/src/index.ts'),
       },
       outfile,
       logLevel: 'silent',
@@ -142,7 +142,7 @@ async function measureApiWorker(): Promise<{
     const buf = readFileSync(outfile);
     const gz = gzipSync(buf, { level: 9 });
     return {
-      basis: 'esbuild minified ESM bundle of workers/api/src/index.ts (gzip level 9)',
+      basis: 'esbuild minified ESM bundle of backend/workers/api/src/index.ts (gzip level 9)',
       rawKiB: Number((buf.byteLength / 1024).toFixed(2)),
       gzipKiB: Number((gz.byteLength / 1024).toFixed(2)),
     };
@@ -163,7 +163,7 @@ async function measureParserBundle(): Promise<{
 
   try {
     await esbuild.build({
-      entryPoints: [resolve(REPO_ROOT, 'packages/parser/src/index.ts')],
+      entryPoints: [resolve(REPO_ROOT, 'backend/packages/parser/src/index.ts')],
       bundle: true,
       minify: true,
       format: 'esm',
@@ -171,7 +171,7 @@ async function measureParserBundle(): Promise<{
       target: 'es2022',
       conditions: ['browser', 'module'],
       alias: {
-        '@vani/schema': resolve(REPO_ROOT, 'packages/schema/src/index.ts'),
+        '@vani/schema': resolve(REPO_ROOT, 'backend/packages/schema/src/index.ts'),
       },
       outfile,
       logLevel: 'silent',
@@ -180,7 +180,7 @@ async function measureParserBundle(): Promise<{
     const buf = readFileSync(outfile);
     const gz = gzipSync(buf, { level: 9 });
     return {
-      basis: 'esbuild minified ESM bundle of packages/parser/src/index.ts (gzip level 9)',
+      basis: 'esbuild minified ESM bundle of backend/packages/parser/src/index.ts (gzip level 9)',
       rawKB: Number((buf.byteLength / 1000).toFixed(2)),
       gzipKB: Number((gz.byteLength / 1000).toFixed(2)),
       gzipKiB: Number((gz.byteLength / 1024).toFixed(2)),

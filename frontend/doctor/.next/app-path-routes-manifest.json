@@ -1,0 +1,12 @@
+{
+  "/_not-found/page": "/_not-found",
+  "/api/consent/route": "/api/consent",
+  "/api/sessions/route": "/api/sessions",
+  "/api/intake/route": "/api/intake",
+  "/api/sessions/[id]/route": "/api/sessions/[id]",
+  "/api/teachback/route": "/api/teachback",
+  "/patient/[id]/page": "/patient/[id]",
+  "/login/page": "/login",
+  "/dashboard/page": "/dashboard",
+  "/page": "/"
+}

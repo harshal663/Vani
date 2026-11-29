@@ -1,7 +1,7 @@
 // purpose: Negative and non-negotiable invariant tests for privacy, Google-free deps, Rx safety/immutability, and provider decoupling.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   EXAMPLE_RESPONSES,
   IntakeConfirmResponseSchema,
@@ -10,9 +10,11 @@ import {
   PrescriptionVersionSchema,
   ProblemDetailsSchema,
 } from '@vani/schema';
-import { createProviders } from '../../workers/api/src/providers/factory.js';
-import { sha256Hex } from '../../workers/api/src/middleware/auth.js';
+import { createProviders } from '../../backend/workers/api/src/providers/factory.js';
+import workerEntry from '../../backend/workers/api/src/index.js';
+import { sha256Hex } from '../../backend/workers/api/src/middleware/auth.js';
 import {
+  attachWsCollector,
   createSession,
   createWorkerHarness,
   loginDoctor,
@@ -79,24 +81,36 @@ describe('Non-negotiables & negative tests', () => {
     }
   });
 
-  it('forbids @vani/refine imports in parser, templates, funnel, rx routes, and safety validator', () => {
+  it('forbids @vani/refine and providers/refine imports in parser, templates, funnel, rx routes, teach-back, urgent-flag, summary, and safety validator', () => {
     const protectedFiles = [
-      ...collectSourceFiles(resolve(REPO_ROOT, 'packages/parser/src')),
-      ...collectSourceFiles(resolve(REPO_ROOT, 'packages/templates/src')),
-      ...collectSourceFiles(resolve(REPO_ROOT, 'packages/funnel/src')),
-      resolve(REPO_ROOT, 'workers/api/src/routes/rx.ts'),
-      resolve(REPO_ROOT, 'workers/api/src/safety/validate.ts'),
+      ...collectSourceFiles(resolve(REPO_ROOT, 'backend/packages/parser/src')),
+      ...collectSourceFiles(resolve(REPO_ROOT, 'backend/packages/templates/src')),
+      ...collectSourceFiles(resolve(REPO_ROOT, 'backend/packages/funnel/src')),
+      ...collectSourceFiles(resolve(REPO_ROOT, 'backend/workers/api/src/safety')),
+      resolve(REPO_ROOT, 'backend/workers/api/src/routes/rx.ts'),
     ];
     expect(protectedFiles.length).toBeGreaterThan(10);
 
     for (const filePath of protectedFiles) {
       const src = readFileSync(filePath, 'utf8');
       expect(src, `${filePath} must not import @vani/refine`).not.toMatch(/@vani\/refine/);
+      expect(src, `${filePath} must not import providers/refine`).not.toMatch(/providers\/refine/);
+      expect(src, `${filePath} must not reference RefinePort`).not.toMatch(/\bRefinePort\b/);
+      expect(src, `${filePath} must not reference createRefineProvider`).not.toMatch(/createRefineProvider/);
       expect(src, `${filePath} must not reference GeminiRefine`).not.toMatch(/GeminiRefine/);
       expect(src, `${filePath} must not call generativelanguage API`).not.toMatch(
         /generativelanguage\.googleapis\.com/
       );
     }
+
+    // Verify /teachback handler in sessions.ts never invokes providers.refine
+    const sessionsSrc = readFileSync(resolve(REPO_ROOT, 'backend/workers/api/src/routes/sessions.ts'), 'utf8');
+    const teachbackSectionStart = sessionsSrc.indexOf("'/sessions/:id/teachback'");
+    expect(teachbackSectionStart).toBeGreaterThan(0);
+    const teachbackSection = sessionsSrc.slice(teachbackSectionStart);
+    expect(teachbackSection).not.toMatch(/\.refine\b/);
+    expect(teachbackSection).not.toMatch(/@vani\/refine/);
+    expect(teachbackSection).not.toMatch(/providers\/refine/);
   });
 
   it('enforces TTS_ENABLED=false -> POST /v1/tts returns 501 NOT_INTEGRATED', async () => {
@@ -513,7 +527,7 @@ describe('Non-negotiables & negative tests', () => {
   });
 
   it('keeps route files decoupled from concrete STT/Refine/Translate/TTS providers across env switches', async () => {
-    const routesDir = resolve(REPO_ROOT, 'workers/api/src/routes');
+    const routesDir = resolve(REPO_ROOT, 'backend/workers/api/src/routes');
     const routeFiles = readdirSync(routesDir).filter((f) => f.endsWith('.ts'));
     expect(routeFiles.length).toBeGreaterThan(0);
 
@@ -697,5 +711,325 @@ describe('Non-negotiables & negative tests', () => {
     expect(existsSync(resolve(REPO_ROOT, 'scripts/live-gemini.ts'))).toBe(true);
     expect(existsSync(resolve(REPO_ROOT, 'scripts/gen-wav-fixtures.ts'))).toBe(true);
     expect(existsSync(resolve(REPO_ROOT, 'scripts/eval-refine.ts'))).toBe(true);
+  });
+
+  it('enforces zero partial writes on missing duration, wrong tokens, stale intake rev, unconsented STT, bad WAV fixtures, and idempotency mismatch', async () => {
+    const h = createWorkerHarness({ REFINE_PROVIDER: 'rules', TRANSLATE_PROVIDER: 'pending' });
+    const doc = await loginDoctor(h);
+    const sess1 = await createSession(h, doc.token, 'SeededErrorPat1');
+    const sess2 = await createSession(h, doc.token, 'SeededErrorPat2');
+    const docHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${doc.token}` };
+    const pat1Headers = { 'Content-Type': 'application/json', 'X-Session-Token': sess1.patientToken };
+    const validItem = EXAMPLE_RESPONSES.rxLatest.items[0]!;
+
+    // 1. Unconsented STT -> 403 CONSENT_REQUIRED & stt_seconds_used stays 0
+    const wUnconsented = makeWavPayload(0.25);
+    const unconsentedRes = await h.req(`/v1/sessions/${sess1.sessionId}/stt?purpose=intake`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'audio/wav',
+        'Content-Length': String(wUnconsented.contentLength),
+        'X-Session-Token': sess1.patientToken,
+      },
+      body: wUnconsented.stream,
+      duplex: 'half',
+    } as RequestInit);
+    expect(unconsentedRes.status).toBe(403);
+    expect(ProblemDetailsSchema.parse(await unconsentedRes.json()).code).toBe('CONSENT_REQUIRED');
+    const sttUsedBefore = await h.d1
+      .prepare('SELECT stt_seconds_used FROM session WHERE id = ?')
+      .bind(sess1.sessionId)
+      .first<{ stt_seconds_used: number }>();
+    expect(sttUsedBefore?.stt_seconds_used).toBe(0);
+
+    // 2. Wrong tokens -> 401 UNAUTHORIZED & cross-session patient token -> 403 FORBIDDEN (no partial writes)
+    const wrongDocRes = await h.req(`/v1/sessions/${sess1.sessionId}/rx/lock`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer invalid.doctor.token',
+        'Idempotency-Key': 'wrong-doc-tok',
+      },
+      body: JSON.stringify({ items: [validItem], acknowledgedWarnings: [], triggerSource: 'tap' }),
+    });
+    expect(wrongDocRes.status).toBe(401);
+    expect(ProblemDetailsSchema.parse(await wrongDocRes.json()).code).toBe('UNAUTHORIZED');
+
+    const missingPatRes = await h.req(`/v1/sessions/${sess1.sessionId}/intake/refine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript: 'मला ताप आहे.' }),
+    });
+    expect(missingPatRes.status).toBe(401);
+    expect(ProblemDetailsSchema.parse(await missingPatRes.json()).code).toBe('UNAUTHORIZED');
+
+    const wrongPatRes = await h.req(`/v1/sessions/${sess1.sessionId}/intake/refine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Token': 'pat_totally_wrong_token' },
+      body: JSON.stringify({ transcript: 'मला ताप आहे.' }),
+    });
+    expect(wrongPatRes.status).toBe(403);
+    expect(ProblemDetailsSchema.parse(await wrongPatRes.json()).code).toBe('FORBIDDEN');
+
+    const crossPatRes = await h.req(`/v1/sessions/${sess1.sessionId}/intake/refine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Token': sess2.patientToken },
+      body: JSON.stringify({ transcript: 'मला ताप आहे.' }),
+    });
+    expect(crossPatRes.status).toBe(403);
+    expect(ProblemDetailsSchema.parse(await crossPatRes.json()).code).toBe('FORBIDDEN');
+
+    const intakeCountAfterBadAuth = await h.d1
+      .prepare('SELECT COUNT(*) AS cnt FROM intake WHERE session_id = ?')
+      .bind(sess1.sessionId)
+      .first<{ cnt: number }>();
+    expect(intakeCountAfterBadAuth?.cnt).toBe(0);
+
+    // Consent for sess1
+    await h.req(`/v1/sessions/${sess1.sessionId}/consent`, {
+      method: 'POST',
+      headers: pat1Headers,
+      body: JSON.stringify({ accepted: true, consentVersion: 'v2.0-mr' }),
+    });
+
+    // 3. Bad WAV fixtures (lying-header.wav, truncated-header.wav) -> 400 STT_BAD_AUDIO & zero stt_seconds_used change
+    for (const wavName of ['lying-header.wav', 'truncated-header.wav'] as const) {
+      const badWav = readFileSync(resolve(REPO_ROOT, 'tests/fixtures/wav', wavName));
+      const badWavRes = await h.req(`/v1/sessions/${sess1.sessionId}/stt?purpose=intake`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/wav',
+          'Content-Length': String(badWav.byteLength),
+          'X-Session-Token': sess1.patientToken,
+        },
+        body: new Uint8Array(badWav),
+      });
+      expect(badWavRes.status, wavName).toBe(400);
+      expect(ProblemDetailsSchema.parse(await badWavRes.json()).code).toBe('STT_BAD_AUDIO');
+    }
+    const sttUsedAfterBadWav = await h.d1
+      .prepare('SELECT stt_seconds_used FROM session WHERE id = ?')
+      .bind(sess1.sessionId)
+      .first<{ stt_seconds_used: number }>();
+    expect(sttUsedAfterBadWav?.stt_seconds_used).toBe(0);
+
+    // 4. Stale intake rev -> 409 INTAKE_STALE & intake rev/state unchanged
+    const ref1 = IntakeRefineResponseSchema.parse(
+      await (
+        await h.req(`/v1/sessions/${sess1.sessionId}/intake/refine`, {
+          method: 'POST',
+          headers: pat1Headers,
+          body: JSON.stringify({ transcript: 'मला दोन दिवसांपासून ताप आहे.' }),
+        })
+      ).json()
+    );
+    const ref2 = IntakeRefineResponseSchema.parse(
+      await (
+        await h.req(`/v1/sessions/${sess1.sessionId}/intake/refine`, {
+          method: 'POST',
+          headers: pat1Headers,
+          body: JSON.stringify({ transcript: 'मला दोन दिवसांपासून ताप आणि खोकला आहे.' }),
+        })
+      ).json()
+    );
+    const staleRes = await h.req(`/v1/sessions/${sess1.sessionId}/intake/confirm`, {
+      method: 'POST',
+      headers: pat1Headers,
+      body: JSON.stringify({ rev: ref1.rev, decision: 'approve', edits: [] }),
+    });
+    expect(staleRes.status).toBe(409);
+    expect(ProblemDetailsSchema.parse(await staleRes.json()).code).toBe('INTAKE_STALE');
+    const intakeRowAfterStale = await h.d1
+      .prepare('SELECT rev, state FROM intake WHERE session_id = ?')
+      .bind(sess1.sessionId)
+      .first<{ rev: number; state: string }>();
+    expect(intakeRowAfterStale?.rev).toBe(ref2.rev);
+    expect(intakeRowAfterStale?.state).toBe('awaiting_confirm');
+
+    // 5. Missing duration (days: null, prn: false) -> 422 RX_MISSING_FIELD + audit row + 0 partial rx writes
+    const missingDurRes = await h.req(`/v1/sessions/${sess1.sessionId}/rx/lock`, {
+      method: 'POST',
+      headers: { ...docHeaders, 'Idempotency-Key': 'missing-duration-key' },
+      body: JSON.stringify({
+        items: [{ ...validItem, days: null, prn: false }],
+        acknowledgedWarnings: [],
+        triggerSource: 'tap',
+      }),
+    });
+    expect(missingDurRes.status).toBe(422);
+    expect(ProblemDetailsSchema.parse(await missingDurRes.json()).code).toBe('RX_MISSING_FIELD');
+    const rxBeforeLock = await h.d1
+      .prepare('SELECT COUNT(*) AS cnt FROM rx_version WHERE session_id = ?')
+      .bind(sess1.sessionId)
+      .first<{ cnt: number }>();
+    expect(rxBeforeLock?.cnt).toBe(0);
+    const missingDurAudit = await h.d1
+      .prepare("SELECT reason_code FROM audit WHERE session_id = ? AND event = 'rx.lock_rejected'")
+      .bind(sess1.sessionId)
+      .first<{ reason_code: string | null }>();
+    expect(missingDurAudit?.reason_code).toBe('RX_MISSING_FIELD');
+
+    // 6. Valid lock + replayed Idempotency-Key with mismatching payload -> 409 IDEMPOTENCY_CONFLICT & count stays 1
+    const lockOk = await h.req(`/v1/sessions/${sess1.sessionId}/rx/lock`, {
+      method: 'POST',
+      headers: { ...docHeaders, 'Idempotency-Key': 'idem-strict-1' },
+      body: JSON.stringify({ items: [validItem], acknowledgedWarnings: [], triggerSource: 'tap' }),
+    });
+    expect(lockOk.status).toBe(201);
+
+    const idemMismatch = await h.req(`/v1/sessions/${sess1.sessionId}/rx/lock`, {
+      method: 'POST',
+      headers: { ...docHeaders, 'Idempotency-Key': 'idem-strict-1' },
+      body: JSON.stringify({ items: [{ ...validItem, days: 7 }], acknowledgedWarnings: [], triggerSource: 'tap' }),
+    });
+    expect(idemMismatch.status).toBe(409);
+    expect(ProblemDetailsSchema.parse(await idemMismatch.json()).code).toBe('IDEMPOTENCY_CONFLICT');
+    const rxCountAfterConflict = await h.d1
+      .prepare('SELECT COUNT(*) AS cnt FROM rx_version WHERE session_id = ?')
+      .bind(sess1.sessionId)
+      .first<{ cnt: number }>();
+    const rxItemCountAfterConflict = await h.d1
+      .prepare('SELECT COUNT(*) AS cnt FROM rx_item WHERE session_id = ?')
+      .bind(sess1.sessionId)
+      .first<{ cnt: number }>();
+    expect(rxCountAfterConflict?.cnt).toBe(1);
+    expect(rxItemCountAfterConflict?.cnt).toBe(1);
+  });
+
+  it('enforces privacy across migration DDL, runtime console logs, and cron retention purge of child tables', async () => {
+    // 1. Scan migrations/*.sql for disallowed audio/name/phone columns
+    const migrationsDir = resolve(REPO_ROOT, 'migrations');
+    for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'))) {
+      const sql = readFileSync(join(migrationsDir, file), 'utf8');
+      expect(sql, `${file} must not declare audio/wav/pcm/phone/patient_name columns`).not.toMatch(
+        /\b(?:audio|wav|pcm|phone|mobile|patient_name)\b/i
+      );
+    }
+
+    // 2. Spy on console logs across full session lifecycle + error paths -> zero transcript/audio/secret leaks
+    const loggedLines: string[] = [];
+    const spies = [
+      vi.spyOn(console, 'log').mockImplementation((...args) => loggedLines.push(args.map(String).join(' '))),
+      vi.spyOn(console, 'info').mockImplementation((...args) => loggedLines.push(args.map(String).join(' '))),
+      vi.spyOn(console, 'warn').mockImplementation((...args) => loggedLines.push(args.map(String).join(' '))),
+      vi.spyOn(console, 'error').mockImplementation((...args) => loggedLines.push(args.map(String).join(' '))),
+    ];
+
+    try {
+      const h = createWorkerHarness({ REFINE_PROVIDER: 'rules', TRANSLATE_PROVIDER: 'pending' });
+      const doc = await loginDoctor(h);
+      const sess = await createSession(h, doc.token, 'PrivacyPurgeTest');
+      const docHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${doc.token}` };
+      const patHeaders = { 'Content-Type': 'application/json', 'X-Session-Token': sess.patientToken };
+      const sentinelTranscript = 'SECRET_TRANSCRIPT_SENTINEL_दोन_दिवसांपासून_ताप';
+
+      // Connect WS to verify session.closed on cron purge
+      const wsRes = await h.req(`/v1/sessions/${sess.sessionId}/ws`, {
+        headers: { Upgrade: 'websocket', Authorization: `Bearer ${doc.token}` },
+      });
+      const wsCollector = attachWsCollector(wsRes);
+
+      await h.req(`/v1/sessions/${sess.sessionId}/consent`, {
+        method: 'POST',
+        headers: patHeaders,
+        body: JSON.stringify({ accepted: true, consentVersion: 'v2.0-mr' }),
+      });
+
+      const wav = makeWavPayload(0.25);
+      await h.req(`/v1/sessions/${sess.sessionId}/stt?purpose=intake`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/wav',
+          'Content-Length': String(wav.contentLength),
+          'X-Session-Token': sess.patientToken,
+        },
+        body: wav.stream,
+        duplex: 'half',
+      } as RequestInit);
+
+      const ref = IntakeRefineResponseSchema.parse(
+        await (
+          await h.req(`/v1/sessions/${sess.sessionId}/intake/refine`, {
+            method: 'POST',
+            headers: patHeaders,
+            body: JSON.stringify({ transcript: sentinelTranscript }),
+          })
+        ).json()
+      );
+      await h.req(`/v1/sessions/${sess.sessionId}/intake/confirm`, {
+        method: 'POST',
+        headers: patHeaders,
+        body: JSON.stringify({ rev: ref.rev, decision: 'approve', edits: [] }),
+      });
+      await h.req(`/v1/sessions/${sess.sessionId}/intake/original`, { headers: docHeaders });
+
+      await h.req(`/v1/sessions/${sess.sessionId}/rx/lock`, {
+        method: 'POST',
+        headers: { ...docHeaders, 'Idempotency-Key': 'purge-lock-1' },
+        body: JSON.stringify({
+          items: [EXAMPLE_RESPONSES.rxLatest.items[0]!],
+          acknowledgedWarnings: [],
+          triggerSource: 'tap',
+        }),
+      });
+
+      await h.req(`/v1/sessions/${sess.sessionId}/teachback`, {
+        method: 'POST',
+        headers: patHeaders,
+        body: JSON.stringify({ version: 1, itemIdx: 0, transcript: 'सकाळी आणि रात्री जेवणानंतर.' }),
+      });
+
+      // Trigger error path too
+      await h.req(`/v1/sessions/${sess.sessionId}/rx/lock`, {
+        method: 'POST',
+        headers: { ...docHeaders, 'Idempotency-Key': 'purge-err-1' },
+        body: JSON.stringify({
+          items: [{ ...EXAMPLE_RESPONSES.rxLatest.items[0]!, drugId: 'SYN_UNKNOWN_999' }],
+          acknowledgedWarnings: [],
+          triggerSource: 'tap',
+        }),
+      });
+
+      const allLogs = loggedLines.join('\n');
+      expect(allLogs).not.toContain('SECRET_TRANSCRIPT_SENTINEL');
+      expect(allLogs).not.toContain('दोन_दिवसांपासून_ताप');
+      expect(allLogs).not.toContain(sess.patientToken);
+      expect(allLogs).not.toContain('RIFF');
+
+      // 3. Expire session and run scheduled() cron retention purge -> removes all children + emits session.closed
+      await h.d1
+        .prepare('UPDATE session SET expires_at = ? WHERE id = ?')
+        .bind(Math.floor(Date.now() / 1000) - 60, sess.sessionId)
+        .run();
+
+      await workerEntry.scheduled(
+        {} as unknown as Parameters<typeof workerEntry.scheduled>[0],
+        h.env,
+        {} as unknown as Parameters<typeof workerEntry.scheduled>[2]
+      );
+
+      for (const table of ['session', 'intake', 'rx_version', 'rx_item', 'teachback', 'audit'] as const) {
+        const col = table === 'session' ? 'id' : 'session_id';
+        const row = await h.d1
+          .prepare(`SELECT COUNT(*) AS cnt FROM ${table} WHERE ${col} = ?`)
+          .bind(sess.sessionId)
+          .first<{ cnt: number }>();
+        expect(row?.cnt, `Table ${table} still has child rows for purged session`).toBe(0);
+      }
+
+      const purgedAudit = await h.d1
+        .prepare("SELECT meta_json FROM audit WHERE event = 'session.purged'")
+        .first<{ meta_json: string }>();
+      expect(purgedAudit).toBeTruthy();
+      expect(JSON.parse(purgedAudit!.meta_json).purgedSessions).toBe(1);
+
+      expect(
+        wsCollector.events.some(
+          (evt) => evt.event === 'session.closed' && evt.payload.reason === 'expired'
+        )
+      ).toBe(true);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 });

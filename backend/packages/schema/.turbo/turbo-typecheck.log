@@ -1,0 +1,4 @@
+
+> @vani/schema@1.0.0 typecheck /Users/piyush/Vani/packages/schema
+> tsc --noEmit
+

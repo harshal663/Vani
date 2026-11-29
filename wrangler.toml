@@ -1,5 +1,5 @@
 name = "vani-api"
-main = "workers/api/src/index.ts"
+main = "backend/workers/api/src/index.ts"
 compatibility_date = "2025-02-14"
 compatibility_flags = ["nodejs_compat"]
 
@@ -23,7 +23,7 @@ MAX_AUDIO_SECONDS_TEACHBACK = "20"
 binding = "DB"
 database_name = "vani-db"
 database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "migrations"
+migrations_dir = "backend/migrations"
 
 [[kv_namespaces]]
 binding = "CONFIG_KV"

@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { stringify } from 'yaml';
-import { buildOpenApiDocument } from '../packages/schema/src/openapi.js';
+import { buildOpenApiDocument } from '../backend/packages/schema/src/openapi.js';
 
 const outPath = resolve(process.cwd(), 'docs/CONTRACTS/openapi.yaml');
 const doc = buildOpenApiDocument();

@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
-const ROOTS = ['packages', 'workers', 'migrations', 'scripts', 'tests', 'apps/doctor', 'apps/patient'];
+const ROOTS = ['backend/packages', 'backend/workers', 'backend/migrations', 'scripts', 'tests', 'frontend/doctor', 'frontend/patient'];
 const IGNORE_DIRS = new Set(['node_modules', '.next', '.open-next', 'dist', '.wrangler', '.git', '.venv']);
 
 function collectFiles(dir: string, acc: string[] = []): string[] {
