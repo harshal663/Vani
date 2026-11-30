@@ -1,15 +1,22 @@
-// purpose: Patient DPDP consent screen with voice playback, provider disclosure, and 1-tap accept.
+// purpose: Patient DPDP consent screen with voice/TTS prompt playback, provider disclosure, and 1-tap accept.
 import { useEffect } from "react";
-import { Check, ShieldCheck, Volume2, VolumeX } from "lucide-react";
+import { Check, RotateCcw, ShieldCheck, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "../types/vani.ts";
 import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
+import type { TtsAudioState } from "../lib/ttsClient.ts";
 
 interface ConsentScreenProps {
   lang: Language;
   voiceState: VoiceState;
-  speechAvailable: boolean;
+  speechAvailable?: boolean;
+  ttsEnabled?: boolean;
+  audioUnavailable?: boolean;
+  audioState?: TtsAudioState;
   deletedNotice?: boolean;
-  onSpeak: (text: string) => void;
+  onSpeak?: (text: string) => void;
+  onPlayPrompt?: () => Promise<boolean> | void;
+  onReplayPrompt?: () => Promise<boolean> | void;
+  onPreloadPrompt?: () => void;
   onStopSpeaking: () => void;
   onAgree: () => void;
 }
@@ -17,25 +24,49 @@ interface ConsentScreenProps {
 export function ConsentScreen({
   lang,
   voiceState,
-  speechAvailable,
+  audioUnavailable = false,
+  audioState = "idle",
   deletedNotice,
-  onSpeak,
+  onPlayPrompt,
+  onReplayPrompt,
+  onPreloadPrompt,
   onStopSpeaking,
   onAgree,
 }: ConsentScreenProps) {
   const t = TRANSLATIONS[lang].consent;
-  const isSpeaking = voiceState === "vani_speaking";
+  const cpT = TRANSLATIONS[lang].carePlan;
+  const effectiveAudioState: TtsAudioState =
+    audioState !== "idle"
+      ? audioState
+      : voiceState === "vani_speaking"
+        ? "playing"
+        : "idle";
+  const isSpeaking =
+    effectiveAudioState === "playing" || voiceState === "vani_speaking";
+  const isLoading = effectiveAudioState === "loading";
+  const canPlayPromptAudio = !audioUnavailable && Boolean(onPlayPrompt);
+  const showUnavailable = audioUnavailable || effectiveAudioState === "error";
 
   useEffect(() => {
-    if (speechAvailable) {
-      onSpeak(t.spokenText);
+    if (!audioUnavailable) {
+      onPreloadPrompt?.();
     }
     return () => {
       onStopSpeaking();
     };
-    // Run once when entering consent screen
+    // Preload real <audio> consent clip when entering consent screen or language changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [lang, audioUnavailable]);
+
+  const handlePlay = () => {
+    if (!canPlayPromptAudio) return;
+    void onPlayPrompt?.();
+  };
+
+  const handleReplay = () => {
+    if (!canPlayPromptAudio) return;
+    void (onReplayPrompt ?? onPlayPrompt)?.();
+  };
 
   return (
     <>
@@ -49,36 +80,65 @@ export function ConsentScreen({
           </div>
         )}
 
-        {isSpeaking ? (
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <div className="speaking-chip" aria-live="polite">
-              <span className="wave-bars" aria-hidden="true">
-                <span className="wave-bar" />
-                <span className="wave-bar" />
-                <span className="wave-bar" />
-              </span>
-              <span>{t.listeningLabel}</span>
-            </div>
+        <div
+          className="audio-controls-row"
+          data-testid="consent-audio-controls"
+          data-audio-state={effectiveAudioState}
+        >
+          {isSpeaking ? (
+            <>
+              <div className="speaking-chip" aria-live="polite">
+                <span className="wave-bars" aria-hidden="true">
+                  <span className="wave-bar" />
+                  <span className="wave-bar" />
+                  <span className="wave-bar" />
+                </span>
+                <span>{t.listeningLabel}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm-pill"
+                data-testid="consent-stop-btn"
+                onClick={onStopSpeaking}
+              >
+                <VolumeX size={20} strokeWidth={2} aria-hidden="true" />
+                <span>{t.stopBtn}</span>
+              </button>
+            </>
+          ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm-pill"
+                data-testid="consent-play-btn"
+                onClick={handlePlay}
+                disabled={!canPlayPromptAudio}
+                aria-busy={isLoading}
+              >
+                <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
+                <span>{isLoading ? cpT.loadingAudioLabel : t.listenBtn}</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm-pill"
-              onClick={onStopSpeaking}
+              data-testid="consent-replay-btn"
+              onClick={handleReplay}
+              disabled={!canPlayPromptAudio}
             >
-              <VolumeX size={20} strokeWidth={2} aria-hidden="true" />
-              <span>{t.stopBtn}</span>
-            </button>
-          </div>
-        ) : (
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm-pill"
-              onClick={() => onSpeak(t.spokenText)}
-              disabled={!speechAvailable}
-            >
-              <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
-              <span>{t.listenBtn}</span>
-            </button>
+            <RotateCcw size={18} strokeWidth={2} aria-hidden="true" />
+            <span>{cpT.replayCardBtn}</span>
+          </button>
+        </div>
+
+        {showUnavailable && (
+          <div
+            role="status"
+            data-testid="consent-audio-unavailable"
+            className="audio-status-note is-unavailable"
+          >
+            <VolumeX size={16} strokeWidth={2} aria-hidden="true" />
+            <span>{cpT.audioUnavailableNote}</span>
           </div>
         )}
 

@@ -180,17 +180,27 @@ function extractMusePayload(body: unknown): {
         }))
     : [];
 
+  const joinedTurns = turns
+    .map((t) => (t.text ?? '').trim())
+    .filter((s) => s.length > 0)
+    .join(' ')
+    .trim();
+
   let text = '';
-  if (typeof obj.text === 'string' && obj.text.trim().length > 0) {
+  if (turns.length > 1 && joinedTurns.length > 0) {
+    const rawPrimary =
+      typeof obj.text === 'string' && obj.text.trim().length > 0
+        ? obj.text.trim()
+        : typeof obj.transcript === 'string'
+          ? obj.transcript.trim()
+          : '';
+    text = joinedTurns.length >= rawPrimary.length ? joinedTurns : rawPrimary;
+  } else if (typeof obj.text === 'string' && obj.text.trim().length > 0) {
     text = obj.text.trim();
   } else if (typeof obj.transcript === 'string' && obj.transcript.trim().length > 0) {
     text = obj.transcript.trim();
-  } else if (turns.length > 0) {
-    text = turns
-      .map((t) => (t.text ?? '').trim())
-      .filter((s) => s.length > 0)
-      .join(' ')
-      .trim();
+  } else if (joinedTurns.length > 0) {
+    text = joinedTurns;
   }
 
   const detectedLanguage =
@@ -301,7 +311,7 @@ export class MetaMuseStt implements SttPort {
       : this.defaultKeywords
         ? this.defaultKeywords
         : this.dictionary
-          ? buildKeywords(this.dictionary, input.purpose ?? 'intake')
+          ? buildKeywords(this.dictionary, input.purpose ?? 'intake', { lang: input.lang })
           : [];
 
     const requestMeta: Record<string, unknown> = {

@@ -1,5 +1,5 @@
 
-> @vani/doctor@0.1.0 build /Users/piyush/Vani/apps/doctor
+> @vani/doctor@0.1.0 build /Users/piyush/Vani/frontend/doctor
 > next build
 
  ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
@@ -7,12 +7,12 @@
  To silence this warning, set `outputFileTracingRoot` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
    See https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats for more information.
  Detected additional lockfiles: 
-   * /Users/piyush/Vani/apps/doctor/package-lock.json
+   * /Users/piyush/Vani/frontend/doctor/package-lock.json
 
    ▲ Next.js 15.5.29
 
    Creating an optimized production build ...
- ✓ Compiled successfully in 1277ms
+ ✓ Compiled successfully in 1666ms
    Linting and checking validity of types ...
    Collecting page data ...
    Generating static pages (0/10) ...
@@ -24,16 +24,16 @@
    Collecting build traces ...
 
 Route (app)                                 Size  First Load JS
-┌ ○ /                                    11.7 kB         187 kB
+┌ ○ /                                    11.9 kB         189 kB
 ├ ○ /_not-found                            992 B         104 kB
 ├ ƒ /api/consent                           135 B         103 kB
 ├ ƒ /api/intake                            135 B         103 kB
 ├ ƒ /api/sessions                          135 B         103 kB
 ├ ƒ /api/sessions/[id]                     135 B         103 kB
 ├ ƒ /api/teachback                         135 B         103 kB
-├ ○ /dashboard                           2.81 kB         139 kB
-├ ○ /login                               2.45 kB         137 kB
-└ ƒ /patient/[id]                        44.4 kB         221 kB
+├ ○ /dashboard                           2.81 kB         141 kB
+├ ○ /login                               2.45 kB         139 kB
+└ ƒ /patient/[id]                        44.9 kB         224 kB
 + First Load JS shared by all             103 kB
   ├ chunks/883-d05406fa43b23aac.js       47.1 kB
   ├ chunks/ca1d69b2-9e6724673fd50096.js  54.2 kB

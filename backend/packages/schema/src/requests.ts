@@ -65,8 +65,44 @@ export const TeachbackRequestSchema = z.object({
 });
 export type TeachbackRequest = z.infer<typeof TeachbackRequestSchema>;
 
-export const TtsRequestSchema = z.object({
-  text: z.string().min(1).max(1000),
-  voice: z.string().default('mr-IN-Chirp3-HD-Kore'),
-});
+export const TtsPromptIdSchema = z.enum([
+  'consent',
+  'q_duration',
+  'q_fever',
+  'q_allergy',
+  'q_meds',
+  'affirmation_pass',
+  'affirmation_retry',
+  'affirmation_retry_once',
+  'affirmation_needs_human',
+  'teachback_pass',
+  'teachback_retry',
+  'teachback_needs_human',
+]);
+export type TtsPromptId = z.infer<typeof TtsPromptIdSchema>;
+
+export const TtsRxItemRequestSchema = z
+  .object({
+    kind: z.literal('rx_item'),
+    sessionId: z.string().min(1).max(128),
+    itemIndex: z.number().int().nonnegative(),
+    lang: z.union([LangCodeSchema, ShortLangCodeSchema]).optional(),
+    purpose: z.enum(['instruction', 'teachback']).default('instruction'),
+    voice: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+
+export const TtsPromptRequestSchema = z
+  .object({
+    kind: z.literal('prompt'),
+    promptId: TtsPromptIdSchema,
+    lang: z.union([LangCodeSchema, ShortLangCodeSchema]).optional(),
+    voice: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+
+export const TtsRequestSchema = z.discriminatedUnion('kind', [
+  TtsRxItemRequestSchema,
+  TtsPromptRequestSchema,
+]);
 export type TtsRequest = z.infer<typeof TtsRequestSchema>;

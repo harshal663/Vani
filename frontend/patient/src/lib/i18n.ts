@@ -79,6 +79,7 @@ export interface TranslationBundle {
     removeChipLabel: string;
     refiningLabel: string;
     editedTag: string;
+    confirmReadyNotice: string;
   };
   waiting: {
     sentHeading: string;
@@ -100,6 +101,9 @@ export interface TranslationBundle {
     listenAllBtn: string;
     listenCardBtn: string;
     pauseCardBtn: string;
+    replayCardBtn: string;
+    loadingAudioLabel: string;
+    audioUnavailableNote: string;
     shareFamilyBtn: string;
     deleteDataBtn: string;
     startTeachbackBtn: string;
@@ -123,6 +127,8 @@ export interface TranslationBundle {
   };
   teachback: {
     questionHint: string;
+    playQuestionBtn: string;
+    replayQuestionBtn: string;
     passTitle: string;
     passBody: string;
     retryTitle: string;
@@ -190,7 +196,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listeningLabel: "वाणी बोलत आहे...",
       stopBtn: "थांबवा",
       spokenText:
-        "नमस्कार. तुमचा त्रास आणि औषधांची माहिती डॉक्टर व तुम्हाला समजण्यासाठी तुमचा आवाज फक्त आत्तापुरता वापरला जाईल. आवाज साठवला जाणार नाही.",
+        "नमस्कार, तुमचा त्रास आणि औषधांची माहिती डॉक्टर आणि तुम्हाला समजण्यासाठी तुमचा आवाज फक्त आत्तापुरता वापरला जाईल, आवाज कुठेही साठवला जाणार नाही.",
       privacyHeading: "तुमची गोपनीयता आमची जबाबदारी",
       privacyPoints: [
         "तुमचा आवाज कुठेही कायमचा साठवला जात नाही.",
@@ -231,6 +237,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       removeChipLabel: "काढा",
       refiningLabel: "तुमची लक्षणे व्यवस्थित करत आहे...",
       editedTag: "सुधारित",
+      confirmReadyNotice: "तपासणीसाठी माहिती तयार आहे. कृपया खाली वाचा.",
     },
     waiting: {
       sentHeading: "तुमची माहिती डॉक्टरांकडे पोहोचली आहे",
@@ -253,6 +260,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listenAllBtn: "सगळी औषधे ऐका",
       listenCardBtn: "ऐका",
       pauseCardBtn: "थांबवा",
+      replayCardBtn: "पुन्हा ऐका",
+      loadingAudioLabel: "ऑडिओ लोड होत आहे...",
+      audioUnavailableNote: "ऑडिओ उपलब्ध नाही",
       shareFamilyBtn: "कुटुंबासोबत शेअर करा",
       deleteDataBtn: "माझी माहिती पुसा",
       startTeachbackBtn: "औषधे समजली का ते तपासूया",
@@ -277,6 +287,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
     },
     teachback: {
       questionHint: "कृपया ही गोळी केव्हा आणि कशी घ्यायची ते आपल्या शब्दांत सांगा.",
+      playQuestionBtn: "प्रश्न ऐका",
+      replayQuestionBtn: "पुन्हा ऐका",
       passTitle: "शाब्बास! अगदी बरोबर सांगितले",
       passBody: "तुम्हाला या औषधाची वेळ आणि पद्धत अचूक समजली आहे.",
       retryTitle: "काही हरकत नाही, आपण पुन्हा एकदा ऐकूया",
@@ -349,7 +361,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listeningLabel: "वाणी बोल रही है...",
       stopBtn: "रोकें",
       spokenText:
-        "नमस्कार। आपकी तकलीफ़ और दवाइयों की जानकारी डॉक्टर और आपको समझाने के लिए आपकी आवाज़ केवल अभी के लिए इस्तेमाल की जाएगी। आवाज़ कहीं सेव नहीं की जाएगी।",
+        "नमस्कार, आपकी तकलीफ और दवाइयों की जानकारी डॉक्टर और आपको समझाने के लिए आपकी आवाज़ केवल अभी के लिए इस्तेमाल की जाएगी, आवाज़ कहीं सेव नहीं की जाएगी।",
       privacyHeading: "आपकी गोपनीयता हमारी ज़िम्मेदारी",
       privacyPoints: [
         "आपकी आवाज़ कहीं भी स्थायी रूप से सेव नहीं की जाती।",
@@ -390,6 +402,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       removeChipLabel: "हटाएँ",
       refiningLabel: "आपकी जानकारी व्यवस्थित की जा रही है...",
       editedTag: "संशोधित",
+      confirmReadyNotice: "जाँच के लिए जानकारी तैयार है। कृपया नीचे पढ़ें।",
     },
     waiting: {
       sentHeading: "आपकी जानकारी डॉक्टर के पास पहुँच गई है",
@@ -412,6 +425,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listenAllBtn: "सभी दवाइयाँ सुनें",
       listenCardBtn: "सुनें",
       pauseCardBtn: "रोकें",
+      replayCardBtn: "फिर से सुनें",
+      loadingAudioLabel: "ऑडियो लोड हो रहा है...",
+      audioUnavailableNote: "ऑडियो उपलब्ध नहीं है",
       shareFamilyBtn: "परिवार के साथ साझा करें",
       deleteDataBtn: "मेरा डेटा मिटाएँ",
       startTeachbackBtn: "दवाइयाँ समझ आईं या नहीं जाँचें",
@@ -436,6 +452,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
     },
     teachback: {
       questionHint: "कृपया अपने शब्दों में बताएँ कि यह दवाई कब और कैसे लेनी है।",
+      playQuestionBtn: "सवाल सुनें",
+      replayQuestionBtn: "फिर से सुनें",
       passTitle: "शाबाश! बिल्कुल सही बताया",
       passBody: "आपको इस दवाई का समय और तरीका बिल्कुल सही समझ आ गया है।",
       retryTitle: "कोई बात नहीं, आइए एक बार फिर से सुनते हैं",
@@ -508,7 +526,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listeningLabel: "Vani is speaking...",
       stopBtn: "Stop",
       spokenText:
-        "Hello. Your voice is used only right now so your doctor can understand your symptoms and help you review your medicines clearly. No voice recordings are stored.",
+        "Hello, your voice is used only right now so the doctor and you can understand your symptoms and medicines, and no audio is stored.",
       privacyHeading: "Your privacy comes first",
       privacyPoints: [
         "Your voice is never permanently recorded or stored.",
@@ -550,6 +568,7 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       removeChipLabel: "Remove",
       refiningLabel: "Organizing your symptom summary...",
       editedTag: "Edited",
+      confirmReadyNotice: "Your details are ready to review below.",
     },
     waiting: {
       sentHeading: "Your details have reached the doctor",
@@ -572,6 +591,9 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
       listenAllBtn: "Listen to all medicines",
       listenCardBtn: "Listen",
       pauseCardBtn: "Pause",
+      replayCardBtn: "Replay",
+      loadingAudioLabel: "Loading audio...",
+      audioUnavailableNote: "Audio unavailable",
       shareFamilyBtn: "Share with family",
       deleteDataBtn: "Delete my data",
       startTeachbackBtn: "Check my understanding",
@@ -596,6 +618,8 @@ export const TRANSLATIONS: Record<Language, TranslationBundle> = {
     },
     teachback: {
       questionHint: "Please explain in your own words when and how to take this medicine.",
+      playQuestionBtn: "Play question",
+      replayQuestionBtn: "Replay",
       passTitle: "Well done! That is completely right",
       passBody: "You recalled the timing and food instructions accurately.",
       retryTitle: "No worries, let us listen once more",

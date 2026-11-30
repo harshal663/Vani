@@ -1,10 +1,10 @@
 // purpose: Indian drug dictionary loader with O(1) exact/alias lookup and Levenshtein + phonetic nearest-match suggester.
 import type { DrugEntry, MedForm } from '@vani/schema';
-import drugsSeedJson from '../data/drugs.seed.json' with { type: 'json' };
+import { DRUGS_SEED_DATA } from './drugs-data.js';
 
 export const DICTIONARY_VERSION = '1.0.0-synthetic' as const;
 
-export const DRUG_DICTIONARY: readonly DrugEntry[] = drugsSeedJson as DrugEntry[];
+export const DRUG_DICTIONARY: readonly DrugEntry[] = DRUGS_SEED_DATA;
 
 export type DrugMatchSource = 'genericName' | 'brandAlias' | 'devanagariAlias';
 

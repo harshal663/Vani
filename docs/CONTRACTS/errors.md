@@ -25,5 +25,9 @@
 | `STT_UPSTREAM_ERROR` | 502 | Upstream STT provider (Meta Muse) failed or returned invalid payload |
 | `STT_UNAUTHORIZED` | 502 | Upstream `META_API_KEY` rejected by Meta Muse (`401`/`403`) |
 | `STT_NOT_CONFIGURED` | 503 | `STT_PROVIDER=meta-muse` configured without `META_API_KEY` |
-| `NOT_INTEGRATED` | 501 | Deferred endpoint (`POST /v1/tts`) not integrated in this build |
+| `TTS_TEXT_NOT_ALLOWED` | 422 | Arbitrary client text rejected by `/v1/tts` abuse guard (`kind="rx_item"` or `"prompt"` required) |
+| `TTS_QUOTA` | 429 | Upstream Google TTS quota exceeded or per-session TTS rate limit exceeded |
+| `TTS_UPSTREAM_ERROR` | 502 | Upstream Google Chirp 3 HD TTS call failed or returned invalid payload |
+| `TTS_NOT_CONFIGURED` | 503 | `TTS_ENABLED=true` configured without `GOOGLE_TTS_API_KEY` |
+| `NOT_INTEGRATED` | 501 | Deferred endpoint (`POST /v1/tts` when `TTS_ENABLED=false`) |
 | `INTERNAL_ERROR` | 500 | Unexpected server error |

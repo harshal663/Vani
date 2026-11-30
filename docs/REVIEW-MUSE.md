@@ -47,6 +47,18 @@
 
 ---
 
+## Live Bugfix P1/P3 Update (`vani-bugfix-1`, `2026-11-30`)
+
+- **Real-Key Live Measurements (`docs/DEBUG/B2.md`, synthetic audio):**
+  - Pipeline faults fixed in P3:
+    1. **`S5` per-session `languageBias` & scoped `keywords`**: `sessions.ts` now maps `session.lang` (`mr-IN` -> `['Marathi']`, `hi-IN` -> `['Hindi']`, `en-IN` -> `['English']`), `keywords.ts` suppresses Devanagari keywords on `en-IN` and omits drug keywords on `teachback`. Resolves `synth-tb-en-01` script-collapse (baseline CER `0.8929` vs `0.0000` with `keywords` off) and false `Acetaminophen` hallucination on `synth-mix-02`.
+    2. **`S3` WebRTC capture & silence window (`packages/api-client/src/wav.ts`)**: disabled `autoGainControl`, `echoCancellation`, `noiseSuppression`; updated defaults to `300 ms` calibration, `1000 ms` min speech, `3000 ms` silence auto-stop, and `200 ms` `trimSilence` padding (`@vani/api-client test`: `12/12` pass).
+    3. **`S6` ZWJ preservation & multi-turn concatenation**: `normalize.ts` retains `U+200D` ZWJ in raw `text`, patient app reads raw `res.text`, and `meta-muse-stt.ts` joins all non-empty `turns[].text` entries (`stt.test.ts`: `42/42` pass).
+  - **Documented Muse model limits (verified on direct `api.meta.ai` calls with synthetic WAVs):**
+    - Single-language plain samples (`synth-mr-01` CER `0.0196`, `synth-hi-01` `0.0000`, `synth-en-01` `0.0000`, `synth-tb-mr-01` `0.0000`) succeed.
+    - Code-switched Marathi + English drug/dosage samples (`synth-mix-02`) remain **CER `0.5294–0.5490`** due to Muse compound splits (`सकाळी` -> `सकाई`), Devanagari drug/digit transliteration (`Metformin 500` -> `मेटफॉर्मिन पाचशे`), and `detectedLanguage: null` across all live responses.
+    - Real clinic microphone accuracy remains **UNVERIFIED-REAL-MIC** until 5 user recordings are captured and tested with `pnpm stt:lab`.
+
 ## Documentation Completeness & Secondary-Source Mismatch Findings
 
 ### 1. `docs/PROVIDERS/meta-muse.md` Completeness

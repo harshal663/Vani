@@ -24,7 +24,7 @@ import {
 
 function collectWorkspacePackageJsonPaths(): string[] {
   const paths: string[] = [resolve(REPO_ROOT, 'package.json')];
-  for (const group of ['apps', 'packages', 'workers']) {
+  for (const group of ['frontend', 'backend/packages', 'backend/workers']) {
     const groupDir = resolve(REPO_ROOT, group);
     if (!existsSync(groupDir)) continue;
     for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
@@ -898,7 +898,7 @@ describe('Non-negotiables & negative tests', () => {
 
   it('enforces privacy across migration DDL, runtime console logs, and cron retention purge of child tables', async () => {
     // 1. Scan migrations/*.sql for disallowed audio/name/phone columns
-    const migrationsDir = resolve(REPO_ROOT, 'migrations');
+    const migrationsDir = resolve(REPO_ROOT, 'backend/migrations');
     for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'))) {
       const sql = readFileSync(join(migrationsDir, file), 'utf8');
       expect(sql, `${file} must not declare audio/wav/pcm/phone/patient_name columns`).not.toMatch(

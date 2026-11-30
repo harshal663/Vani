@@ -845,4 +845,41 @@ describe('RulesRefine & MockRefine fallback guarantees', () => {
     expect(validRes.source).toBe('llm');
     expect(validRes.checks.pass).toBe(true);
   });
+
+  it('paired check: negated drug placed in negatives + clean_mr passes, while omitted negated drug fails DRUG_LOST', () => {
+    const raw = 'मला ६ दिवसांपासून खोकला आहे, मी Dolo 650 घेतली आहे पण Azithromycin नाही घेतली.';
+    const goodNegated = checkRefine(raw, {
+      clean_mr: '६ दिवसांपासून खोकला आहे. Dolo 650 घेतली आहे, पण Azithromycin घेतली नाही.',
+      fields: {
+        complaint: 'खोकला',
+        duration_text: '६ दिवस',
+        duration_days: 6,
+        severity: null,
+        associated: [],
+        negatives: ['Azithromycin नाही घेतली'],
+        allergies: [],
+        current_meds: ['Dolo 650'],
+        other: null,
+      },
+    });
+    expect(goodNegated.pass).toBe(true);
+    expect(goodNegated.failures).toEqual([]);
+
+    const badOmittedFromNegatives = checkRefine(raw, {
+      clean_mr: '६ दिवसांपासून खोकला आहे. Dolo 650 घेतली आहे, पण इतर गोळी घेतली नाही.',
+      fields: {
+        complaint: 'खोकला',
+        duration_text: '६ दिवस',
+        duration_days: 6,
+        severity: null,
+        associated: [],
+        negatives: ['इतर गोळी घेतली नाही'],
+        allergies: [],
+        current_meds: ['Dolo 650'],
+        other: null,
+      },
+    });
+    expect(badOmittedFromNegatives.pass).toBe(false);
+    expect(badOmittedFromNegatives.failures).toContain('DRUG_LOST');
+  });
 });

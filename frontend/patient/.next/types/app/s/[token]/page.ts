@@ -1,4 +1,4 @@
-// File: /Users/piyush/Vani/apps/patient/app/s/[token]/page.tsx
+// File: /Users/piyush/Vani/frontend/patient/app/s/[token]/page.tsx
 import * as entry from '../../../../../app/s/[token]/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

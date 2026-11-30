@@ -4,6 +4,7 @@ import { TranslateStatusSchema } from '@vani/schema';
 import {
   BUILTIN_TRANSLATE_FIXTURES,
   FixtureTranslate,
+  GoogleTranslate,
   MISMATCH_DOSE_SOURCE_MR,
   MISMATCH_DRUG_SOURCE_MR,
   PendingTranslate,
@@ -123,13 +124,19 @@ describe('FixtureTranslate', () => {
 });
 
 describe('createTranslateProvider', () => {
-  it('defaults to PendingTranslate, selects FixtureTranslate for fixture, and rejects unsupported/google providers', () => {
+  it('defaults to PendingTranslate, selects FixtureTranslate or GoogleTranslate, and rejects unsupported providers', () => {
     expect(createTranslateProvider({})).toBeInstanceOf(PendingTranslate);
     expect(createTranslateProvider({ TRANSLATE_PROVIDER: '' })).toBeInstanceOf(PendingTranslate);
     expect(createTranslateProvider({ TRANSLATE_PROVIDER: 'pending' })).toBeInstanceOf(PendingTranslate);
     expect(createTranslateProvider({ TRANSLATE_PROVIDER: 'FIXTURE' })).toBeInstanceOf(FixtureTranslate);
+    expect(
+      createTranslateProvider({
+        TRANSLATE_PROVIDER: 'google',
+        GOOGLE_TRANSLATE_API_KEY: 'test-key',
+      })
+    ).toBeInstanceOf(GoogleTranslate);
 
-    expect(() => createTranslateProvider({ TRANSLATE_PROVIDER: 'google' })).toThrow(
+    expect(() => createTranslateProvider({ TRANSLATE_PROVIDER: 'deepl' })).toThrow(
       /Unsupported TRANSLATE_PROVIDER/
     );
   });

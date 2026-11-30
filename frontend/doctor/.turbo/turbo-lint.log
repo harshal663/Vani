@@ -1,5 +1,5 @@
 
-> @vani/doctor@0.1.0 lint /Users/piyush/Vani/apps/doctor
+> @vani/doctor@0.1.0 lint /Users/piyush/Vani/frontend/doctor
 > next lint
 
 `next lint` is deprecated and will be removed in Next.js 16.
@@ -12,6 +12,6 @@ npx @next/codemod@canary next-lint-to-eslint-cli .
  To silence this warning, set `outputFileTracingRoot` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
    See https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats for more information.
  Detected additional lockfiles: 
-   * /Users/piyush/Vani/apps/doctor/package-lock.json
+   * /Users/piyush/Vani/frontend/doctor/package-lock.json
 
 ✔ No ESLint warnings or errors

@@ -12,7 +12,7 @@ import {
   UrgentFlagSchema,
 } from './funnel.js';
 
-export const CONTRACT_REV = 1 as const;
+export const CONTRACT_REV = 2 as const;
 export const API_BASE_PATH = '/v1' as const;
 
 export const SlotCodeSchema = z.enum(['M', 'A', 'N']);

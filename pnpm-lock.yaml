@@ -33,20 +33,171 @@ importers:
         specifier: ^2.7.0
         version: 2.9.1
 
-  apps/doctor:
+  backend/packages/api-client:
     dependencies:
-      '@vani/api-client':
+      '@vani/schema':
         specifier: workspace:*
-        version: link:../../packages/api-client
+        version: link:../schema
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.10
+        version: 19.3.3
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  backend/packages/funnel:
+    devDependencies:
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../schema
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  backend/packages/parser:
+    dependencies:
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  backend/packages/refine:
+    dependencies:
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  backend/packages/schema:
+    dependencies:
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  backend/packages/templates:
+    dependencies:
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  backend/workers/api:
+    dependencies:
       '@vani/funnel':
         specifier: workspace:*
         version: link:../../packages/funnel
       '@vani/parser':
         specifier: workspace:*
         version: link:../../packages/parser
+      '@vani/refine':
+        specifier: workspace:*
+        version: link:../../packages/refine
       '@vani/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@vani/session-room':
+        specifier: workspace:*
+        version: link:../session-room
+      '@vani/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
+      hono:
+        specifier: ^4.7.0
+        version: 4.13.23
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20250214.0
+        version: 4.20260702.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+      wrangler:
+        specifier: ^3.109.0
+        version: 3.114.17(@cloudflare/workers-types@4.20260702.1)
+
+  backend/workers/session-room:
+    dependencies:
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20250214.0
+        version: 4.20260702.1
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.7
+        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
+
+  frontend/doctor:
+    dependencies:
+      '@vani/api-client':
+        specifier: workspace:*
+        version: link:../../backend/packages/api-client
+      '@vani/funnel':
+        specifier: workspace:*
+        version: link:../../backend/packages/funnel
+      '@vani/parser':
+        specifier: workspace:*
+        version: link:../../backend/packages/parser
+      '@vani/schema':
+        specifier: workspace:*
+        version: link:../../backend/packages/schema
       framer-motion:
         specifier: ^12.4.7
         version: 12.43.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -88,20 +239,20 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
-  apps/patient:
+  frontend/patient:
     dependencies:
       '@vani/api-client':
         specifier: workspace:*
-        version: link:../../packages/api-client
+        version: link:../../backend/packages/api-client
       '@vani/funnel':
         specifier: workspace:*
-        version: link:../../packages/funnel
+        version: link:../../backend/packages/funnel
       '@vani/schema':
         specifier: workspace:*
-        version: link:../../packages/schema
+        version: link:../../backend/packages/schema
       '@vani/templates':
         specifier: workspace:*
-        version: link:../../packages/templates
+        version: link:../../backend/packages/templates
       lucide-react:
         specifier: ^0.475.0
         version: 0.475.0(react@19.3.1)
@@ -133,157 +284,6 @@ importers:
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
-
-  packages/api-client:
-    dependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../schema
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      '@types/react':
-        specifier: ^19.0.10
-        version: 19.3.3
-      react:
-        specifier: ^19.0.0
-        version: 19.3.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/funnel:
-    devDependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../schema
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/parser:
-    dependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../schema
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/refine:
-    dependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../schema
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  packages/schema:
-    dependencies:
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-
-  packages/templates:
-    dependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../schema
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-
-  workers/api:
-    dependencies:
-      '@vani/funnel':
-        specifier: workspace:*
-        version: link:../../packages/funnel
-      '@vani/parser':
-        specifier: workspace:*
-        version: link:../../packages/parser
-      '@vani/refine':
-        specifier: workspace:*
-        version: link:../../packages/refine
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
-      '@vani/session-room':
-        specifier: workspace:*
-        version: link:../session-room
-      '@vani/templates':
-        specifier: workspace:*
-        version: link:../../packages/templates
-      hono:
-        specifier: ^4.7.0
-        version: 4.13.23
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      '@cloudflare/workers-types':
-        specifier: ^4.20250214.0
-        version: 4.20260702.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
-      wrangler:
-        specifier: ^3.109.0
-        version: 3.114.17(@cloudflare/workers-types@4.20260702.1)
-
-  workers/session-room:
-    dependencies:
-      '@vani/schema':
-        specifier: workspace:*
-        version: link:../../packages/schema
-      zod:
-        specifier: ^3.24.2
-        version: 3.25.76
-    devDependencies:
-      '@cloudflare/workers-types':
-        specifier: ^4.20250214.0
-        version: 4.20260702.1
-      typescript:
-        specifier: ^5.7.3
-        version: 5.9.3
-      vitest:
-        specifier: ^3.0.7
-        version: 3.2.7(@types/node@22.20.7)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
 
 packages:
 

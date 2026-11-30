@@ -146,21 +146,13 @@ export function WalkInModal({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
 
-    const trimmedName = name.trim();
-    const trimmedPhone = phone.trim();
-
-    if (!trimmedName || !trimmedPhone) {
-      setError('Full Name and Phone Number are required to register a walk-in.');
-      if (!trimmedName) {
-        nameInputRef.current?.focus();
-      }
-      return;
-    }
+    const trimmedName = name.trim() || 'Anonymous Patient';
+    const trimmedPhone = phone.trim() || 'Anonymous';
 
     const parsedAge = Number.parseInt(age, 10);
     const safeAge =
       Number.isNaN(parsedAge) || parsedAge < 1
-        ? 34
+        ? 0
         : Math.min(parsedAge, 120);
 
     const swatchIndex = Number.parseInt(nextQueueNumber, 10) || 0;
@@ -276,20 +268,18 @@ export function WalkInModal({
                 htmlFor="walkin-name"
                 className="mb-1.5 block text-[13px] font-medium text-[var(--ink)]"
               >
-                Full Name <span className="text-[var(--danger)]">*</span>
+                Patient Label <span className="text-[var(--text-muted)]">(Optional · defaults to Anonymous)</span>
               </label>
               <input
                 ref={nameInputRef}
                 id="walkin-name"
                 type="text"
-                required
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="e.g. Rohan Deshpande"
-                aria-invalid={Boolean(error && !name.trim())}
+                placeholder="Anonymous Patient"
                 className={inputClass}
               />
             </div>
@@ -339,19 +329,17 @@ export function WalkInModal({
                 htmlFor="walkin-phone"
                 className="mb-1.5 block text-[13px] font-medium text-[var(--ink)]"
               >
-                Phone <span className="text-[var(--danger)]">*</span>
+                Contact / Token <span className="text-[var(--text-muted)]">(Optional)</span>
               </label>
               <input
                 id="walkin-phone"
                 type="tel"
-                required
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="+91 98230 00000"
-                aria-invalid={Boolean(error && !phone.trim())}
+                placeholder="Anonymous (no phone stored)"
                 className={inputClass}
               />
             </div>

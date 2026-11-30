@@ -24,12 +24,14 @@ import {
   CheckCircle2,
   Hand,
   RefreshCw,
+  RotateCcw,
   Share2,
   Trash2,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { scoreTeachbackAnswer } from "@vani/templates";
+import type { TtsAudioState } from "../lib/ttsClient.ts";
 import type {
   DoseSlot,
   FoodRelation,
@@ -82,6 +84,14 @@ interface TeachBackScreenProps {
   capturedTranscript: string | null;
   speechAvailable: boolean;
   speechError: string | null;
+  ttsEnabled?: boolean;
+  questionAudioStates?: Record<string, TtsAudioState>;
+  onPlayQuestionAudio?: (item: RxItem, itemIndex: number) => Promise<boolean>;
+  onReplayQuestionAudio?: (item: RxItem, itemIndex: number) => Promise<boolean>;
+  onPreloadQuestionAudio?: (item: RxItem, itemIndex: number) => void;
+  onPlayAffirmationAudio?: (
+    promptId: "teachback_pass" | "teachback_retry" | "teachback_needs_human"
+  ) => Promise<boolean>;
   onSpeakAsync: (text: string) => Promise<boolean>;
   onStopSpeaking: () => void;
   onStartListening: () => void;
@@ -211,6 +221,12 @@ export function TeachBackScreen({
   capturedTranscript,
   speechAvailable,
   speechError,
+  ttsEnabled = false,
+  questionAudioStates = {},
+  onPlayQuestionAudio,
+  onReplayQuestionAudio,
+  onPreloadQuestionAudio,
+  onPlayAffirmationAudio,
   onSpeakAsync,
   onStopSpeaking,
   onStartListening,
@@ -263,6 +279,19 @@ export function TeachBackScreen({
   const completedVersionRef = useRef<number | null>(null);
 
   const currentItem = rx.items[activeState.medIndex] ?? rx.items[0];
+  const currentItemIdx = currentItem ? (currentItem.idx ?? activeState.medIndex) : 0;
+  const questionAudioKey = currentItem
+    ? `teachback:${rx.version}:${currentItemIdx}:${currentItem.id}`
+    : "";
+  const rawQuestionAudioState: TtsAudioState = questionAudioKey
+    ? questionAudioStates[questionAudioKey] ?? "idle"
+    : "idle";
+  const questionAudioState: TtsAudioState =
+    rawQuestionAudioState !== "idle"
+      ? rawQuestionAudioState
+      : voiceState === "vani_speaking"
+        ? "playing"
+        : "idle";
   const questionText = currentItem
     ? formatTeachbackQuestion(currentItem, lang)
     : "";
@@ -299,9 +328,23 @@ export function TeachBackScreen({
     activeState.rxVersion,
   ]);
 
-  // Speak question prompt only (never mutate quiz state here).
+  // Speak question prompt or preload TTS in background (never auto-play <audio> on mount; never mutate quiz state).
   useEffect(() => {
     if (mode !== "teachback" || !currentItem) return;
+
+    if (ttsEnabled) {
+      if (onPreloadQuestionAudio) {
+        onPreloadQuestionAudio(currentItem, currentItemIdx);
+        const nextItem = rx.items[activeState.medIndex + 1];
+        if (nextItem) {
+          onPreloadQuestionAudio(nextItem, nextItem.idx ?? activeState.medIndex + 1);
+        }
+      }
+      return () => {
+        onStopSpeaking();
+      };
+    }
+
     if (activeState.phase !== "asking" || activeState.attempts !== 0) return;
 
     if (speechAvailable) {
@@ -311,7 +354,7 @@ export function TeachBackScreen({
       onStopSpeaking();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, currentItem?.id, activeState.rxVersion, speechAvailable]);
+  }, [mode, currentItem?.id, activeState.rxVersion, lang, speechAvailable, ttsEnabled]);
 
   const toggleTapSlot = (slot: DoseSlot) => {
     dispatch({ type: "TOGGLE_TAP_SLOT", slot });
@@ -387,20 +430,32 @@ export function TeachBackScreen({
     });
 
     if (transition.phase === "pass") {
-      await onSpeakAsync(tbT.passTitle);
+      if (ttsEnabled && onPlayAffirmationAudio) {
+        void onPlayAffirmationAudio("teachback_pass");
+      } else if (speechAvailable) {
+        void onSpeakAsync(tbT.passTitle);
+      }
       return;
     }
 
     if (transition.phase === "retry_once") {
-      const simplifiedInstruction = formatMedicineInstruction(
-        submittedItem,
-        lang
-      );
-      await onSpeakAsync(`${tbT.retryTitle}. ${simplifiedInstruction}`);
+      if (ttsEnabled && onPlayAffirmationAudio) {
+        void onPlayAffirmationAudio("teachback_retry");
+      } else if (speechAvailable) {
+        const simplifiedInstruction = formatMedicineInstruction(
+          submittedItem,
+          lang
+        );
+        void onSpeakAsync(`${tbT.retryTitle}. ${simplifiedInstruction}`);
+      }
       return;
     }
 
-    await onSpeakAsync(`${escT.title}. ${escT.body}`);
+    if (ttsEnabled && onPlayAffirmationAudio) {
+      void onPlayAffirmationAudio("teachback_needs_human");
+    } else if (speechAvailable) {
+      void onSpeakAsync(`${escT.title}. ${escT.body}`);
+    }
   };
 
   const handleConfirmSpoken = () => {
@@ -660,37 +715,85 @@ export function TeachBackScreen({
             {formatDigits(rx.items.length, lang)}
           </span>
 
-          {voiceState === "vani_speaking" ? (
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <div className="speaking-chip" aria-live="polite">
-                <span className="wave-bars" aria-hidden="true">
-                  <span className="wave-bar" />
-                  <span className="wave-bar" />
-                  <span className="wave-bar" />
-                </span>
-                <span>{t.consent.listeningLabel}</span>
-              </div>
+          <div
+            className="audio-controls-row"
+            data-testid="teachback-question-audio-controls"
+            data-audio-state={questionAudioState}
+          >
+            {questionAudioState === "playing" ? (
+              <>
+                <div className="speaking-chip" aria-live="polite">
+                  <span className="wave-bars" aria-hidden="true">
+                    <span className="wave-bar" />
+                    <span className="wave-bar" />
+                    <span className="wave-bar" />
+                  </span>
+                  <span>{t.consent.listeningLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm-pill"
+                  data-testid="teachback-stop-btn"
+                  onClick={onStopSpeaking}
+                  aria-label={t.consent.stopBtn}
+                >
+                  <VolumeX size={18} strokeWidth={2} aria-hidden="true" />
+                  <span>{t.consent.stopBtn}</span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm-pill"
-                onClick={onStopSpeaking}
-                aria-label={t.consent.stopBtn}
+                data-testid="teachback-play-btn"
+                aria-busy={questionAudioState === "loading"}
+                onClick={() => {
+                  if (ttsEnabled && onPlayQuestionAudio) {
+                    void onPlayQuestionAudio(currentItem, currentItemIdx);
+                  } else {
+                    void onSpeakAsync(questionText);
+                  }
+                }}
+                disabled={!ttsEnabled && !speechAvailable}
               >
-                <VolumeX size={18} strokeWidth={2} aria-hidden="true" />
+                <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  {questionAudioState === "loading"
+                    ? cpT.loadingAudioLabel
+                    : tbT.playQuestionBtn}
+                </span>
               </button>
-            </div>
-          ) : (
+            )}
+
             <button
               type="button"
               className="btn btn-ghost btn-sm-pill"
-              onClick={() => void onSpeakAsync(questionText)}
-              disabled={!speechAvailable}
+              data-testid="teachback-replay-btn"
+              onClick={() => {
+                if (ttsEnabled && onReplayQuestionAudio) {
+                  void onReplayQuestionAudio(currentItem, currentItemIdx);
+                } else {
+                  void onSpeakAsync(questionText);
+                }
+              }}
+              disabled={!ttsEnabled && !speechAvailable}
             >
-              <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
-              <span>{t.intake.replayBtn}</span>
+              <RotateCcw size={18} strokeWidth={2} aria-hidden="true" />
+              <span>{tbT.replayQuestionBtn}</span>
             </button>
-          )}
+          </div>
         </div>
+
+        {(questionAudioState === "error" || (!ttsEnabled && !speechAvailable)) && (
+          <div
+            role="status"
+            data-testid="teachback-audio-unavailable"
+            className="audio-status-note is-unavailable"
+          >
+            <VolumeX size={16} strokeWidth={2} aria-hidden="true" />
+            <span>{cpT.audioUnavailableNote}</span>
+          </div>
+        )}
 
         {/* Target Medicine Header Card */}
         <section className="paper-card" aria-label={labels.medBadge}>

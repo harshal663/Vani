@@ -1,4 +1,4 @@
 
-> @vani/api-client@1.0.0 lint /Users/piyush/Vani/packages/api-client
+> @vani/api-client@1.0.0 lint /Users/piyush/Vani/backend/packages/api-client
 > tsc --noEmit
 

@@ -296,8 +296,8 @@
       "root": "/Users/piyush/Vani"
     }
   },
-  "appDir": "/Users/piyush/Vani/apps/doctor",
-  "relativeAppDir": "apps/doctor",
+  "appDir": "/Users/piyush/Vani/frontend/doctor",
+  "relativeAppDir": "frontend/doctor",
   "files": [
     ".next/routes-manifest.json",
     ".next/server/pages-manifest.json",

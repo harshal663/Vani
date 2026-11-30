@@ -154,9 +154,15 @@ export function normalizeRefineText(raw: string): string {
   return text;
 }
 
-export function shouldSkipLlmRefine(raw: string): boolean {
+export function shouldSkipLlmRefine(
+  raw: string,
+  maxGraphemes: number = REFINE_SHORT_SKIP_GRAPHEMES
+): boolean {
+  if (!Number.isFinite(maxGraphemes) || maxGraphemes <= 0) {
+    return false;
+  }
   const cleaned = normalizeRefineText(raw);
-  return countGraphemes(cleaned) <= REFINE_SHORT_SKIP_GRAPHEMES;
+  return countGraphemes(cleaned) <= maxGraphemes;
 }
 
 function splitClauses(text: string): string[] {
@@ -274,22 +280,22 @@ function buildCompactSummary(
     composed = cleanedText;
   }
 
-  if (countGraphemes(composed) <= REFINE_HARD_CAP_GRAPHEMES) {
-    return composed;
-  }
+  const base =
+    countGraphemes(composed) <= REFINE_HARD_CAP_GRAPHEMES
+      ? composed
+      : truncateGraphemes(composed, REFINE_HARD_CAP_GRAPHEMES);
 
-  // Ensure truncation keeps critical numbers, drugs, and a negation marker if present in raw.
-  const truncated = truncateGraphemes(composed, REFINE_HARD_CAP_GRAPHEMES);
+  // Ensure compacted summary never drops critical numbers, drugs, or negation present in raw.
   const rawNums = extractNumbers(raw);
-  const truncNums = new Set(extractNumbers(truncated));
-  const missingNums = rawNums.filter((n) => !truncNums.has(n));
+  const baseNums = new Set(extractNumbers(base));
+  const missingNums = rawNums.filter((n) => !baseNums.has(n));
   const rawDrugs = drugMatcher.findDrugs(raw);
-  const truncDrugs = new Set(drugMatcher.findDrugs(truncated));
-  const missingDrugs = rawDrugs.filter((d) => !truncDrugs.has(d));
-  const needsNeg = hasNegationMarker(raw) && !hasNegationMarker(truncated);
+  const baseDrugs = new Set(drugMatcher.findDrugs(base));
+  const missingDrugs = rawDrugs.filter((d) => !baseDrugs.has(d));
+  const needsNeg = hasNegationMarker(raw) && !hasNegationMarker(base);
 
   if (missingNums.length === 0 && missingDrugs.length === 0 && !needsNeg) {
-    return truncated;
+    return base;
   }
 
   const suffixParts = [
@@ -302,7 +308,10 @@ function buildCompactSummary(
   if (suffixLen >= REFINE_HARD_CAP_GRAPHEMES) {
     return truncateGraphemes(suffixParts.join(', '), REFINE_HARD_CAP_GRAPHEMES);
   }
-  const head = truncateGraphemes(truncated, REFINE_HARD_CAP_GRAPHEMES - suffixLen);
+  const head =
+    countGraphemes(base) + suffixLen <= REFINE_HARD_CAP_GRAPHEMES
+      ? base
+      : truncateGraphemes(base, REFINE_HARD_CAP_GRAPHEMES - suffixLen);
   return `${head}${suffix}`.trim();
 }
 

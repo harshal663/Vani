@@ -263,7 +263,12 @@ describe('VaniApiClient', () => {
     expect(tplEn.lang).toBe('en-IN');
 
     await expect(
-      patientClient.requestTts({ text: 'सकाळी आणि रात्री जेवणानंतर घ्या.' })
+      patientClient.requestTts({
+        kind: 'rx_item',
+        sessionId: 'sess_demo_001',
+        itemIndex: 0,
+        lang: 'mr-IN',
+      })
     ).rejects.toMatchObject({
       name: 'VaniApiError',
       status: 501,
@@ -663,15 +668,17 @@ describe('WAV pipeline (MU-9)', () => {
     const session = await startWavCapture({
       maxDurationMs: 10000,
       silenceDurationMs: 2000,
+      minSpeechMs: 200,
+      trimPadMs: 80,
       onAutoStop: (reason) => autoStops.push(reason),
     });
 
     expect(capturedConstraints[0]).toEqual({
       audio: {
         channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
       },
     });
 
@@ -703,6 +710,63 @@ describe('WAV pipeline (MU-9)', () => {
     const view = new DataView(wavBuf);
     expect(view.getUint32(24, true)).toBe(16000);
     expect(view.getUint16(22, true)).toBe(1);
+  });
+
+  it('requires >=1s speech before 3s trailing-silence auto-stop, calibrates initial 300ms noise floor, and supports manual stop', async () => {
+    let capturedProcessor: {
+      onaudioprocess: ((ev: { inputBuffer: { numberOfChannels: number; getChannelData(c: number): Float32Array } }) => void) | null;
+    } | null = null;
+    const trackStop = vi.fn();
+
+    class MockAudioContext {
+      state = 'running';
+      sampleRate = 48000;
+      destination = { connect: vi.fn(), disconnect: vi.fn() };
+      resume = vi.fn(async () => undefined);
+      close = vi.fn(async () => undefined);
+      decodeAudioData = vi.fn();
+      createMediaStreamSource = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() }));
+      createGain = vi.fn(() => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }));
+      createScriptProcessor = vi.fn(() => {
+        const proc = { onaudioprocess: null, connect: vi.fn(), disconnect: vi.fn() };
+        capturedProcessor = proc;
+        return proc;
+      });
+    }
+
+    vi.stubGlobal('AudioContext', MockAudioContext);
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: trackStop }] })),
+      },
+    });
+
+    const autoStops: string[] = [];
+    const session = await startWavCapture({
+      maxDurationMs: 20000,
+      onAutoStop: (reason) => autoStops.push(reason),
+    });
+
+    const emitChunk = (samples: Float32Array) => {
+      capturedProcessor?.onaudioprocess?.({
+        inputBuffer: { numberOfChannels: 1, getChannelData: () => samples },
+      });
+    };
+
+    // 300ms noise calibration (steady 0.02 low noise -> adaptive threshold ~0.05) + 500ms short cough/speech (<1000ms minSpeechMs) + 3.5s silence
+    emitChunk(makeSineWave(120, 48000, 0.3, 0.02));
+    emitChunk(makeSineWave(400, 48000, 0.5, 0.4));
+    for (let i = 0; i < 14; i++) {
+      emitChunk(new Float32Array(12000)); // 250ms * 14 = 3500ms silence -> must NOT auto-stop (<1s speech)
+    }
+    expect(autoStops).toEqual([]);
+
+    // Now speak >1000ms clearly above calibrated threshold -> manual stop works cleanly
+    emitChunk(makeSineWave(400, 48000, 1.2, 0.4));
+    const manualRes = await session.stop();
+    expect(manualRes.stopReason).toBe('manual');
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(manualRes.durationSec).toBeGreaterThan(1.0);
   });
 });
 

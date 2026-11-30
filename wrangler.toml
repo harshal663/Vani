@@ -5,17 +5,25 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 ENVIRONMENT = "development"
-ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173,http://127.0.0.1:3000"
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:3000,http://localhost:3001,http://127.0.0.1:5173,http://127.0.0.1:3000,http://127.0.0.1:3001"
 STT_PROVIDER = "mock"
 STT_LANGUAGES = "Marathi,Hindi,English"
 REFINE_PROVIDER = "rules"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+REFINE_SKIP_MAX_GRAPHEMES = "250"
+DEBUG_TRACE = "false"
 TRANSLATE_PROVIDER = "pending"
 TTS_ENABLED = "false"
+TTS_VOICE_MR = ""
+TTS_VOICE_HI = ""
+TTS_VOICE_EN = ""
+GOOGLE_CLOUD_PROJECT = ""
 DICTIONARY_VERSION = "1.0.0-synthetic"
 TEMPLATE_VERSION = "1.0.0-mr"
 SESSION_TTL_HOURS = "72"
 INTAKE_CONFIRM_TIMEOUT_S = "120"
 MAX_STT_SECONDS_PER_SESSION = "240"
+MAX_AUDIO_SECONDS = "90"
 MAX_AUDIO_SECONDS_INTAKE = "90"
 MAX_AUDIO_SECONDS_TEACHBACK = "20"
 
@@ -28,6 +36,10 @@ migrations_dir = "backend/migrations"
 [[kv_namespaces]]
 binding = "CONFIG_KV"
 id = "00000000-0000-0000-0000-000000000000"
+
+[[r2_buckets]]
+binding = "TTS_CACHE"
+bucket_name = "vani-tts-cache"
 
 [[durable_objects.bindings]]
 name = "SESSION_ROOM"

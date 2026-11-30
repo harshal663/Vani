@@ -20,8 +20,8 @@ import { clearCatalogCache } from '../../backend/workers/api/src/routes/catalog.
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(__dirname, '../..');
 
-const SQL_INIT = readFileSync(resolve(REPO_ROOT, 'migrations/0001_init.sql'), 'utf8');
-const SQL_SEED = readFileSync(resolve(REPO_ROOT, 'migrations/0002_seed.sql'), 'utf8');
+const SQL_INIT = readFileSync(resolve(REPO_ROOT, 'backend/migrations/0001_init.sql'), 'utf8');
+const SQL_SEED = readFileSync(resolve(REPO_ROOT, 'backend/migrations/0002_seed.sql'), 'utf8');
 
 /**
  * C4 loop-bound assertion guard: prevents infinite retries or teach-back loops in automated smoke specs.
@@ -188,7 +188,7 @@ export function waitForNextReady(
 }
 
 export function startNextAppServer(appDirName: 'patient' | 'doctor', port: number): ChildProcess {
-  const appDir = resolve(REPO_ROOT, 'apps', appDirName);
+  const appDir = resolve(REPO_ROOT, 'frontend', appDirName);
   const req = createRequire(resolve(appDir, 'package.json'));
   const nextBin = req.resolve('next/dist/bin/next');
   const buildIdPath = resolve(appDir, '.next/BUILD_ID');

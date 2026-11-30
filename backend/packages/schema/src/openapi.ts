@@ -624,30 +624,70 @@ export function buildOpenApiDocument() {
       },
       '/v1/tts': {
         post: {
-          summary: 'TTS synthesis (deferred; returns 501 NOT_INTEGRATED)',
+          summary: 'Abuse-guarded TTS synthesis for locked Rx items or whitelisted prompts (501 when TTS_ENABLED=false)',
           requestBody: {
             required: true,
             content: {
               'application/json': {
-                schema: { type: 'object', required: ['text'] },
-                example: { text: 'सकाळी आणि रात्री जेवणानंतर घ्या.', voice: 'mr-IN-Chirp3-HD-Kore' },
+                schema: {
+                  oneOf: [
+                    { type: 'object', required: ['kind', 'sessionId', 'itemIndex'] },
+                    { type: 'object', required: ['kind', 'promptId'] },
+                  ],
+                },
+                example: {
+                  kind: 'rx_item',
+                  sessionId: 'sess_demo_001',
+                  itemIndex: 0,
+                  lang: 'mr-IN',
+                  purpose: 'instruction',
+                },
               },
             },
           },
           responses: {
             '200': {
-              description: 'Future TTS audio response schema',
+              description: 'Cached or synthesized Chirp 3 HD TTS audio URL (sets X-Cache HIT|MISS)',
               content: {
                 'application/json': {
                   schema: { type: 'object' },
-                  example: { audioUrl: 'https://audio.vani.example/abc.mp3', cached: true, voice: 'mr-IN-Chirp3-HD-Kore' },
+                  example: {
+                    audioUrl: '/v1/tts/audio/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.mp3',
+                    cached: true,
+                    voice: 'mr-IN-Chirp3-HD-Kore',
+                  },
                 },
               },
             },
+            '422': errResp('Arbitrary text prohibited (TTS_TEXT_NOT_ALLOWED)'),
+            '429': errResp('TTS rate limit or upstream quota exceeded (TTS_QUOTA)'),
             '501': {
-              description: 'TTS deferred in this build',
+              description: 'TTS disabled (TTS_ENABLED=false)',
               content: { 'application/problem+json': { schema: errRef, example: EXAMPLE_RESPONSES.ttsNotIntegrated } },
             },
+            '502': errResp('Upstream Google TTS error (TTS_UPSTREAM_ERROR)'),
+            '503': errResp('Google TTS API key not configured (TTS_NOT_CONFIGURED)'),
+          },
+        },
+      },
+      '/v1/tts/audio/{key}': {
+        get: {
+          summary: 'Serve immutable R2-cached Chirp 3 HD audio asset by SHA-256 cache key',
+          parameters: [
+            { name: 'key', in: 'path', required: true, schema: { type: 'string', pattern: '^[a-f0-9]{64}\\.(mp3|ogg|wav)$' } },
+          ],
+          responses: {
+            '200': {
+              description: 'Cached audio stream with Cache-Control immutable and X-Cache: HIT',
+              content: {
+                'audio/mpeg': {
+                  schema: { type: 'string', format: 'binary' },
+                  example: 'base64-or-binary-mp3-audio-stream',
+                },
+              },
+            },
+            '404': errResp('Cached audio not found'),
+            '501': errResp('TTS disabled'),
           },
         },
       },

@@ -69,9 +69,12 @@ export function createProviders(
 
   const translate = createTranslateProvider(translateEnv, {
     fixtureConfig: options.translateFixtures,
+    fetchImpl: options.fetchImpl,
   });
 
-  const tts = createTtsProvider(env);
+  const tts = createTtsProvider(env, {
+    fetchImpl: options.fetchImpl,
+  });
 
   return { stt, refine, translate, tts };
 }

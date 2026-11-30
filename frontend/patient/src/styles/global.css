@@ -835,6 +835,44 @@ textarea:focus-visible,
   border-color: var(--ink);
 }
 
+/* TTS Audio Controls & Graceful Unavailable Note */
+.audio-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.audio-controls-row > .btn {
+  min-width: 44px;
+  min-height: 48px;
+}
+
+.audio-status-note {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid currentColor;
+}
+
+.audio-status-note.is-unavailable {
+  background-color: var(--warning-bg);
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.audio-status-note.is-loading {
+  background-color: var(--canvas);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
 /* Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
   *,

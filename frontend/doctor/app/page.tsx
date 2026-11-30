@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { useQueue } from '@/context/QueueContext';
 import { PatientRecord } from '@/lib/mockPatients';
+import { sortQueuePatients } from '@/lib/queueSync';
+import { getMappedBackendSession } from '@/lib/backendTransport';
 import { FollowUpBadge, PatientConfirmingBadge, StatusBadge } from '@/components/StatusBadge';
 import { PatientAvatar } from '@/components/PatientAvatar';
 import { SyncBanner } from '@/components/SyncBanner';
@@ -42,11 +44,14 @@ export default function PatientQueueDashboard() {
     patients,
     teachbackStatusById,
     intakeStatusById,
+    clinicalBriefById,
+    backendConnected,
     syncError,
     isHydrated,
     updatePatientStatus,
     addWalkInPatient,
     refreshSync,
+    showToast,
   } = useQueue();
 
   // Tracks rows in their 1.5-second "Marked Done + Undo" confirmation grace period
@@ -64,11 +69,7 @@ export default function PatientQueueDashboard() {
     };
   }, []);
 
-  const sortedPatients = useMemo(() => {
-    return [...patients].sort((a, b) =>
-      a.appointmentTime.localeCompare(b.appointmentTime)
-    );
-  }, [patients]);
+  const sortedPatients = useMemo(() => sortQueuePatients(patients), [patients]);
 
   const filterCounts = useMemo<Record<QueueFilter, number>>(() => {
     let waiting = 0;
@@ -206,6 +207,18 @@ export default function PatientQueueDashboard() {
     const needsFollowUp =
       teachbackStatusById[patient.id]?.status === 'needs_followup';
     const intakeStatus = intakeStatusById[patient.id];
+    const liveBrief = clinicalBriefById[patient.id];
+    const effectiveSummary =
+      liveBrief?.briefEn?.trim() ||
+      liveBrief?.cleanMr?.trim() ||
+      liveBrief?.transcriptMr?.trim() ||
+      patient.chiefComplaint.summary;
+    const effectiveBadge = liveBrief?.badge ?? patient.intakeBadge ?? null;
+    const effectiveUrgentCount = Math.max(
+      patient.urgentFlagCount ?? 0,
+      liveBrief?.urgentFlags?.length ?? 0
+    );
+    const mappedSession = getMappedBackendSession(patient.id);
     const isPatientConfirming =
       intakeStatus?.state === 'awaiting_confirm' ||
       intakeStatus?.state === 'refined' ||
@@ -264,13 +277,21 @@ export default function PatientQueueDashboard() {
               {patient.name}
             </p>
             <p className="text-[12px] font-medium text-[var(--text-muted)]">
-              {patient.age} yrs · {patient.gender}
+              {patient.age > 0 ? `${patient.age} yrs · ${patient.gender}` : `Anonymous · ${patient.location}`}
               {patient.allergies.length > 0 ? (
                 <span className="ml-2 inline-flex items-center text-[var(--danger)]">
                   · Allergy noted
                 </span>
               ) : null}
             </p>
+            {effectiveSummary && (
+              <p
+                data-testid={`patient-brief-preview-${patient.id}`}
+                className="mt-0.5 truncate text-[12px] text-[var(--ink)]"
+              >
+                {effectiveSummary}
+              </p>
+            )}
           </div>
         </Link>
 
@@ -325,6 +346,16 @@ export default function PatientQueueDashboard() {
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
+                {effectiveUrgentCount > 0 && (
+                  <span className="rounded-[9999px] border border-[var(--danger)]/35 bg-[var(--danger-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)]">
+                    {effectiveUrgentCount} urgent
+                  </span>
+                )}
+                {effectiveBadge && (
+                  <span className="rounded-[9999px] border border-[var(--border-soft)] bg-[var(--canvas)] px-2 py-0.5 text-[11px] font-medium capitalize text-[var(--ink)]">
+                    {effectiveBadge}
+                  </span>
+                )}
                 {needsFollowUp && <FollowUpBadge />}
                 {isPatientConfirming && (
                   <PatientConfirmingBadge message={intakeStatus?.message} />
@@ -332,6 +363,18 @@ export default function PatientQueueDashboard() {
                 <StatusBadge status={patient.status} />
               </div>
               <div className="flex items-center gap-1.5">
+                {mappedSession?.patientUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(mappedSession.patientUrl);
+                      showToast('Copied live patient link.');
+                    }}
+                    className="btn-transition rounded-[12px] border border-[var(--border-soft)] bg-[var(--white)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink)] hover:border-[var(--border)]"
+                  >
+                    Copy Link
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handleMarkDone(patient.id)}
@@ -399,8 +442,13 @@ export default function PatientQueueDashboard() {
               {patient.name}
             </p>
             <p className="text-[12px] font-medium text-[var(--ink)]">
-              {patient.age} yrs · {patient.gender}
+              {patient.age > 0 ? `${patient.age} yrs · ${patient.gender}` : `Anonymous · ${patient.location}`}
             </p>
+            {patient.chiefComplaint.summary && (
+              <p className="mt-0.5 truncate text-[12px] text-[var(--text-muted)]">
+                {patient.chiefComplaint.summary}
+              </p>
+            )}
           </div>
         </Link>
 
@@ -477,12 +525,22 @@ export default function PatientQueueDashboard() {
               Vani <span className="italic">Clinic</span>
             </span>
             <span className="hidden h-4 w-px bg-[var(--border-soft)] sm:inline-block" />
-            <time
-              dateTime="2026-11-29"
-              className="text-[13px] font-medium text-[var(--text-muted)]"
-            >
-              Sunday, 29 November 2026
-            </time>
+            <span className="text-[13px] font-medium text-[var(--text-muted)]">
+              {new Date().toLocaleDateString('en-IN', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              })}
+            </span>
+            {backendConnected && (
+              <span
+                data-testid="doctor-live-badge"
+                className="font-data inline-flex items-center gap-1 rounded-[9999px] border border-[var(--border-soft)] bg-[var(--success-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--success)]"
+              >
+                ● Live Backend
+              </span>
+            )}
           </div>
 
           <div
@@ -585,19 +643,32 @@ export default function PatientQueueDashboard() {
               <SearchX className="h-5 w-5" aria-hidden="true" />
             </div>
             <h2 className="font-display text-[24px] font-normal text-[var(--ink-darkest)]">
-              No matching patients found
+              {patients.length === 0
+                ? 'No backend patient sessions yet'
+                : 'No matching patients found'}
             </h2>
             <p className="mx-auto mt-1.5 max-w-md text-[14px] text-[var(--text-muted)]">
-              No queue records match your current search or filter criteria.
-              Clear filters to return to today’s full outpatient schedule.
+              {patients.length === 0
+                ? 'Create an anonymous patient session or wait for a patient to submit intake from the Patient PWA.'
+                : 'No queue records match your current search or filter criteria. Clear filters to return to today’s full outpatient schedule.'}
             </p>
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="btn-transition mt-5 inline-flex h-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-transparent px-4 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--canvas-deep)]"
-            >
-              Clear Filters
-            </button>
+            {patients.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => setWalkInOpen(true)}
+                className="btn-transition mt-5 inline-flex h-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-[var(--brand)] px-4 text-[13px] font-medium text-[var(--on-brand)] hover:bg-[var(--brand-hover)]"
+              >
+                + New Anonymous Patient Session
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="btn-transition mt-5 inline-flex h-10 items-center justify-center rounded-[12px] border border-[var(--border)] bg-transparent px-4 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--canvas-deep)]"
+              >
+                Clear Filters
+              </button>
+            )}
           </div>
         ) : (
           <LayoutGroup>

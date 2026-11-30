@@ -103,7 +103,7 @@ export interface ChipConfirmCardProps {
   isSubmitting?: boolean;
   durationPresets: readonly string[];
   presetSymptoms: readonly string[];
-  onReplay: () => void;
+  onReplay?: () => void;
   onRemoveChip: (chipId: string) => void;
   onSelectDuration: (durationText: string) => void;
   onAddSymptom: (symptom: string) => void;
@@ -170,15 +170,36 @@ export function ChipConfirmCard({
             {intakeT.chipConfirmHint}
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost-deep btn-sm-pill"
-          onClick={onReplay}
-          aria-label={intakeT.replayBtn}
-        >
-          <Volume2 size={18} strokeWidth={2} aria-hidden="true" />
-          <span>{intakeT.replayBtn}</span>
-        </button>
+        {onReplay && (
+          <button
+            type="button"
+            className="btn btn-ghost-deep btn-sm-pill"
+            data-testid="confirm-replay-btn"
+            onClick={onReplay}
+            aria-label={intakeT.replayBtn}
+          >
+            <Volume2 size={18} strokeWidth={2} aria-hidden="true" />
+            <span>{intakeT.replayBtn}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Polite visual/screen-reader readiness notice — zero patient speech/audio */}
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="confirm-ready-notice"
+        style={{
+          fontSize: "13px",
+          fontWeight: 600,
+          color: "var(--text-muted)",
+          padding: "6px 10px",
+          borderRadius: "var(--r-md)",
+          backgroundColor: "var(--canvas)",
+          border: "1px solid var(--border-soft)",
+        }}
+      >
+        {intakeT.confirmReadyNotice}
       </div>
 
       {/* Refined Marathi story */}

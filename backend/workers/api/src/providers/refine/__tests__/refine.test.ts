@@ -261,5 +261,24 @@ describe('GeminiRefine adapter and RefinePort factory', () => {
     expect(geminiMissingKey.providerId).toBe('gemini');
     const r3 = await geminiMissingKey.refine({ transcript: LONG_MARATHI_TRANSCRIPT });
     expect(r3.source).toBe('rules');
+
+    // Configurable REFINE_SKIP_MAX_GRAPHEMES triggers Gemini on short utterances and records typed fallback reasons
+    const reasons: string[] = [];
+    const customSkip = createRefineProvider(
+      {
+        REFINE_PROVIDER: 'gemini',
+        REFINE_SKIP_MAX_GRAPHEMES: '10',
+        GEMINI_API_KEY: 'test-gemini-key',
+      },
+      {
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ error: { message: 'rate limited' } }), { status: 429 })) as typeof fetch,
+        retryBaseDelayMs: 1,
+        onFallback: (evt) => reasons.push(evt.reason),
+      }
+    );
+    const r4 = await customSkip.refine({ transcript: 'मला दोन दिवसांपासून ताप आहे.' });
+    expect(r4.source).toBe('rules');
+    expect(reasons[0]).toBe('REFINE_UPSTREAM_ERROR:http_429');
   });
 });

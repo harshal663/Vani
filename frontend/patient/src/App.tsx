@@ -36,7 +36,15 @@ import {
   readOfflineCarePlan,
   resolveBackendConfig,
   speechService,
+  type DebugAudioCapture,
+  type HealthCapabilities,
 } from "./lib/speechService.ts";
+import {
+  buildPrerenderedPromptUrl,
+  buildPromptTtsPayload,
+  buildRxItemTtsPayload,
+  type TtsPlaybackTarget,
+} from "./lib/ttsClient.ts";
 import { usePatientVoice, type VoiceError } from "./hooks/usePatientVoice.ts";
 import { useSpeechPlayback } from "./hooks/useSpeechPlayback.ts";
 import { TopBar } from "./components/TopBar.tsx";
@@ -150,21 +158,33 @@ export function App({
     null
   );
   const [speechError, setSpeechError] = useState<string | null>(null);
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(false);
+  const [healthProviders, setHealthProviders] = useState<HealthCapabilities | null>(null);
+  const [intakeRetries, setIntakeRetries] = useState<number>(0);
+  const [intakeResetKey, setIntakeResetKey] = useState<number>(0);
+  const [debugAudioStats, setDebugAudioStats] = useState<DebugAudioCapture | null>(null);
+  const [debugAudioUrl, setDebugAudioUrl] = useState<string | null>(null);
   const [demoOpen, setDemoOpen] = useState<boolean>(false);
   const [browserSpeechSupported, setBrowserSpeechSupported] =
     useState<boolean>(false);
 
   const voice = usePatientVoice(lang);
-  const speechPlayback = useSpeechPlayback();
+  const speechPlayback = useSpeechPlayback({
+    getApiBaseUrl: () => speechService.getApiBaseUrl(),
+    getPatientToken: () => speechService.getPatientToken(),
+  });
 
   const timerRef = useRef<number | null>(null);
+  const resultTimerRef = useRef<number | null>(null);
+  const refineSeqRef = useRef<number>(0);
   const wasBrowserListeningRef = useRef(false);
 
+  const effectiveTtsEnabled = ttsEnabled && !simulateOutage;
   const speechAvailable =
     !simulateOutage &&
     (speechMode === "browser"
       ? voice.isSupported || browserSpeechSupported
-      : browserSpeechSupported);
+      : true);
 
   const t = TRANSLATIONS[lang];
 
@@ -191,12 +211,13 @@ export function App({
     }
     if (snapshot.snapshot?.lang) {
       const serverLang = fromLangCode(snapshot.snapshot.lang);
-      setLang((prev) => {
-        if (typeof window !== "undefined" && window.localStorage.getItem(LANG_STORAGE_KEY)) {
-          return prev;
-        }
-        return serverLang;
-      });
+      const hasSaved =
+        typeof window !== "undefined" && Boolean(window.localStorage.getItem(LANG_STORAGE_KEY));
+      if (!hasSaved) {
+        setLang(serverLang);
+        speechService.setLanguage(serverLang);
+        setTemplateLibrary(getTemplateLibrary(snapshot.snapshot.lang));
+      }
     }
     if (snapshot.rx && Array.isArray(snapshot.rx.items) && snapshot.rx.items.length > 0) {
       setRx(snapshot.rx);
@@ -292,13 +313,35 @@ export function App({
       sessionId: cfg.sessionId,
       patientToken: cfg.token,
     });
+    if (cfg.backendEnabled) {
+      setSpeechMode("worker");
+      speechService.setMode("worker");
+    }
     setDemoOpen(demoAllowed && shouldAutoOpenDemo());
     setBrowserSpeechSupported(speechService.isSpeechRecognitionSupported());
 
     if (cfg.backendEnabled) {
       void hydrateBridgeSession(cfg.sessionId);
+      void speechService.fetchHealthCapabilities().then((caps) => {
+        setTtsEnabled(caps.ttsEnabled);
+        setHealthProviders(caps);
+      });
     }
   }, [hydrateBridgeSession, initialSessionId, initialToken, isTokenRoute]);
+
+  useEffect(() => {
+    if (!liveSync && speechMode !== "worker") return;
+    let cancelled = false;
+    void speechService.fetchHealthCapabilities().then((caps) => {
+      if (!cancelled) {
+        setTtsEnabled(caps.ttsEnabled);
+        setHealthProviders(caps);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveSync, speechMode]);
 
   useEffect(() => {
     document.documentElement.lang = toLangCode(lang);
@@ -341,6 +384,25 @@ export function App({
       timerRef.current = null;
     }
   }, []);
+
+  const clearResultTimer = useCallback(() => {
+    if (resultTimerRef.current !== null) {
+      window.clearTimeout(resultTimerRef.current);
+      resultTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_DEBUG_AUDIO !== "true" || !debugAudioStats?.blob) {
+      setDebugAudioUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(debugAudioStats.blob);
+    setDebugAudioUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [debugAudioStats]);
 
   useEffect(() => {
     return () => {
@@ -537,15 +599,191 @@ export function App({
     setVoiceState((prev) => (prev === "vani_speaking" ? "ready" : prev));
   }, [speechPlayback]);
 
+  const buildCarePlanTarget = useCallback(
+    (item: RxItem, itemIndex: number): TtsPlaybackTarget => ({
+      key: `rx:${rx.version}:${itemIndex}:${item.id}`,
+      request: buildRxItemTtsPayload({
+        sessionId,
+        itemIndex,
+        lang,
+        purpose: "instruction",
+      }),
+    }),
+    [lang, rx.version, sessionId]
+  );
+
+  const buildTeachbackTarget = useCallback(
+    (item: RxItem, itemIndex: number): TtsPlaybackTarget => ({
+      key: `teachback:${rx.version}:${itemIndex}:${item.id}`,
+      request: buildRxItemTtsPayload({
+        sessionId,
+        itemIndex,
+        lang,
+        purpose: "teachback",
+      }),
+    }),
+    [lang, rx.version, sessionId]
+  );
+
+  const buildPromptTarget = useCallback(
+    (promptId: string): TtsPlaybackTarget => {
+      const targetLangCode = toLangCode(lang);
+      const activeVersion =
+        templateLibrary && templateLibrary.lang === targetLangCode
+          ? templateLibrary.version
+          : `1.0.0-${lang}`;
+      return {
+        key: `prompt:${promptId}:${lang}`,
+        request: buildPromptTtsPayload({ promptId, lang }),
+        prerenderedUrl: buildPrerenderedPromptUrl({
+          templateVersion: activeVersion,
+          promptId,
+          lang,
+        }),
+        preferPrerendered: promptId === "consent",
+      };
+    },
+    [lang, templateLibrary]
+  );
+
   const handleToggleCardSpeak = useCallback(
-    (item: RxItem) => {
+    (item: RxItem, itemIndex: number) => {
       if (simulateOutage) return;
       speechService.stopSpeaking();
       setVoiceState("ready");
+
+      if (effectiveTtsEnabled) {
+        const target = buildCarePlanTarget(item, itemIndex);
+        if (
+          speechPlayback.activeAudioKey === target.key &&
+          speechPlayback.getAudioState(target.key) === "playing"
+        ) {
+          speechPlayback.stop();
+        } else {
+          void speechPlayback.playTts(target);
+        }
+        return;
+      }
+
       const sentence = formatMedicineInstruction(item, lang);
       speechPlayback.toggle(item.id, sentence, lang);
     },
-    [lang, simulateOutage, speechPlayback]
+    [
+      buildCarePlanTarget,
+      effectiveTtsEnabled,
+      lang,
+      simulateOutage,
+      speechPlayback,
+    ]
+  );
+
+  const handleReplayCard = useCallback(
+    (item: RxItem, itemIndex: number) => {
+      if (simulateOutage) return;
+      speechService.stopSpeaking();
+      setVoiceState("ready");
+
+      if (effectiveTtsEnabled) {
+        void speechPlayback.replayTts(buildCarePlanTarget(item, itemIndex));
+        return;
+      }
+
+      const sentence = formatMedicineInstruction(item, lang);
+      speechPlayback.speak(item.id, sentence, lang);
+    },
+    [buildCarePlanTarget, effectiveTtsEnabled, lang, simulateOutage, speechPlayback]
+  );
+
+  const handlePlayCardAsync = useCallback(
+    async (item: RxItem, itemIndex: number): Promise<boolean> => {
+      if (simulateOutage) return false;
+      speechService.stopSpeaking();
+      setVoiceState("ready");
+      if (!effectiveTtsEnabled) {
+        return speakAsync(formatMedicineInstruction(item, lang));
+      }
+      return speechPlayback.playTts(buildCarePlanTarget(item, itemIndex));
+    },
+    [
+      buildCarePlanTarget,
+      effectiveTtsEnabled,
+      lang,
+      simulateOutage,
+      speakAsync,
+      speechPlayback,
+    ]
+  );
+
+  const handlePreloadCard = useCallback(
+    (item: RxItem, itemIndex: number) => {
+      if (!effectiveTtsEnabled) return;
+      void speechPlayback.preloadTts(buildCarePlanTarget(item, itemIndex));
+    },
+    [buildCarePlanTarget, effectiveTtsEnabled, speechPlayback]
+  );
+
+  const handlePlayQuestionAudio = useCallback(
+    async (item: RxItem, itemIndex: number): Promise<boolean> => {
+      if (simulateOutage) return false;
+      speechService.stopSpeaking();
+      if (!effectiveTtsEnabled) {
+        return false;
+      }
+      return speechPlayback.playTts(buildTeachbackTarget(item, itemIndex));
+    },
+    [buildTeachbackTarget, effectiveTtsEnabled, simulateOutage, speechPlayback]
+  );
+
+  const handleReplayQuestionAudio = useCallback(
+    async (item: RxItem, itemIndex: number): Promise<boolean> => {
+      if (simulateOutage) return false;
+      speechService.stopSpeaking();
+      if (!effectiveTtsEnabled) {
+        return false;
+      }
+      return speechPlayback.replayTts(buildTeachbackTarget(item, itemIndex));
+    },
+    [buildTeachbackTarget, effectiveTtsEnabled, simulateOutage, speechPlayback]
+  );
+
+  const handlePreloadQuestionAudio = useCallback(
+    (item: RxItem, itemIndex: number) => {
+      if (!effectiveTtsEnabled) return;
+      void speechPlayback.preloadTts(buildTeachbackTarget(item, itemIndex));
+    },
+    [buildTeachbackTarget, effectiveTtsEnabled, speechPlayback]
+  );
+
+  const handlePlayPromptAudio = useCallback(
+    async (promptId: string): Promise<boolean> => {
+      if (simulateOutage || (!effectiveTtsEnabled && promptId !== "consent")) {
+        return false;
+      }
+      speechService.stopSpeaking();
+      return speechPlayback.playTts(buildPromptTarget(promptId));
+    },
+    [buildPromptTarget, effectiveTtsEnabled, simulateOutage, speechPlayback]
+  );
+
+  const handleReplayPromptAudio = useCallback(
+    async (promptId: string): Promise<boolean> => {
+      if (simulateOutage || (!effectiveTtsEnabled && promptId !== "consent")) {
+        return false;
+      }
+      speechService.stopSpeaking();
+      return speechPlayback.replayTts(buildPromptTarget(promptId));
+    },
+    [buildPromptTarget, effectiveTtsEnabled, simulateOutage, speechPlayback]
+  );
+
+  const handlePreloadPromptAudio = useCallback(
+    (promptId: string) => {
+      if (simulateOutage || (!effectiveTtsEnabled && promptId !== "consent")) {
+        return;
+      }
+      void speechPlayback.preloadTts(buildPromptTarget(promptId));
+    },
+    [buildPromptTarget, effectiveTtsEnabled, simulateOutage, speechPlayback]
   );
 
   const startListening = useCallback(() => {
@@ -554,6 +792,7 @@ export function App({
     setInterimText("");
     setElapsedSec(0);
     clearElapsedTimer();
+    clearResultTimer();
 
     if (simulateOutage) {
       setSpeechError(TRANSLATIONS[lang].voice.unsupportedHint);
@@ -580,10 +819,18 @@ export function App({
       onLevel: (level) => {
         setAudioLevel(level);
       },
+      onCaptureStats:
+        process.env.NEXT_PUBLIC_DEBUG_AUDIO === "true"
+          ? (stats) => {
+              setDebugAudioStats(stats);
+            }
+          : undefined,
       onResult: (finalText) => {
         clearElapsedTimer();
+        clearResultTimer();
         setVoiceState("processing");
-        window.setTimeout(() => {
+        resultTimerRef.current = window.setTimeout(() => {
+          resultTimerRef.current = null;
           setCapturedTranscript(finalText);
           setInterimText("");
           setVoiceState("ready");
@@ -591,12 +838,14 @@ export function App({
       },
       onCancel: () => {
         clearElapsedTimer();
+        clearResultTimer();
         setInterimText("");
         setCapturedTranscript(null);
         setVoiceState("ready");
       },
       onError: (reason) => {
         clearElapsedTimer();
+        clearResultTimer();
         setInterimText("");
         setVoiceState("ready");
         const voiceT = TRANSLATIONS[lang].voice;
@@ -611,7 +860,7 @@ export function App({
         }
       },
     });
-  }, [clearElapsedTimer, lang, simulateOutage, speechMode, speechPlayback, voice]);
+  }, [clearElapsedTimer, clearResultTimer, lang, simulateOutage, speechMode, speechPlayback, voice]);
 
   const stopListening = useCallback(
     (mockDefault?: string) => {
@@ -627,16 +876,19 @@ export function App({
 
   const cancelListening = useCallback(() => {
     clearElapsedTimer();
+    clearResultTimer();
     voice.cancelListening();
     speechService.cancelListening();
     setInterimText("");
     setCapturedTranscript(null);
     setVoiceState("ready");
-  }, [clearElapsedTimer, voice]);
+  }, [clearElapsedTimer, clearResultTimer, voice]);
 
   const transitionTo = useCallback(
     (next: SessionState) => {
       clearElapsedTimer();
+      clearResultTimer();
+      refineSeqRef.current += 1;
       speechPlayback.stop();
       voice.cancelListening();
       speechService.stopSpeaking();
@@ -647,11 +899,13 @@ export function App({
       setVoiceState("ready");
       setSessionState(next);
     },
-    [clearElapsedTimer, speechPlayback, voice]
+    [clearElapsedTimer, clearResultTimer, speechPlayback, voice]
   );
 
   const handleChangeLanguage = (nextLang: Language) => {
     speechPlayback.stop();
+    speechPlayback.clearTtsCache();
+    speechPlayback.resetTtsStates();
     speechService.stopSpeaking();
     setLang(nextLang);
     speechService.setLanguage(nextLang);
@@ -682,6 +936,7 @@ export function App({
     setPendingEdits([]);
     setIsRefining(true);
     transitionTo("intake_confirm");
+    const refineSeq = ++refineSeqRef.current;
 
     const combinedTranscript =
       [merged.chiefTranscript, merged.q1Transcript, merged.q2Transcript]
@@ -703,9 +958,13 @@ export function App({
       followupAnswers,
       lang,
       usedTapFallback: merged.usedTapFallback,
-      priorRetries: funnelDraft?.retries ?? 0,
+      priorRetries: funnelDraft?.retries ?? intakeRetries,
     });
+    if (refineSeq !== refineSeqRef.current) {
+      return;
+    }
 
+    setIntakeRetries(res.retries);
     setFunnelDraft({
       state: res.state,
       rev: res.rev,
@@ -785,23 +1044,11 @@ export function App({
         return;
       }
 
-      setFunnelDraft((prev) =>
-        prev
-          ? {
-              ...prev,
-              state: res.state,
-              rev: res.rev,
-              retries: res.retries,
-            }
-          : prev
-      );
+      setIntakeRetries(res.retries);
+      setFunnelDraft(null);
       setPendingEdits([]);
-      setIntake((prev) => ({
-        ...prev,
-        chiefTranscript: "",
-        q1Transcript: "",
-        q2Transcript: "",
-      }));
+      setIntake({ ...INITIAL_INTAKE });
+      setIntakeResetKey((k) => k + 1);
       transitionTo("intake_chief");
       return;
     }
@@ -901,9 +1148,20 @@ export function App({
 
   const handleDeleteSessionData = () => {
     void speechService.deleteSession(sessionId);
-    setIntake(INITIAL_INTAKE);
+    speechPlayback.clearTtsCache();
+    speechPlayback.resetTtsStates();
+    try {
+      navigator.serviceWorker?.controller?.postMessage({
+        type: "CLEAR_TTS_AUDIO",
+      });
+    } catch {
+      // Ignore SW messaging errors
+    }
+    setIntake({ ...INITIAL_INTAKE });
     setFunnelDraft(null);
     setPendingEdits([]);
+    setIntakeRetries(0);
+    setIntakeResetKey((k) => k + 1);
     setTeachbackResults([]);
     setDeletedNotice(true);
     transitionTo("consent");
@@ -987,10 +1245,73 @@ export function App({
           onChangeLanguage={handleChangeLanguage}
         />
 
-        {(liveSync || speechMode === "worker") && (
+        {process.env.NEXT_PUBLIC_SHOW_PROVIDER_BANNER === "true" && (
+          <div style={{ padding: "8px var(--s-4) 0" }}>
+            <div
+              data-testid="provider-banner"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "8px",
+                padding: "6px 10px",
+                borderRadius: "var(--r-md)",
+                backgroundColor: "var(--canvas-deep)",
+                border: "1px dashed var(--border-strong)",
+                fontSize: "12px",
+                fontFamily: "monospace",
+                color: "var(--ink)",
+              }}
+            >
+              <span>STT: {healthProviders?.sttProvider ?? "browser"}</span>
+              <span>Refine: {funnelDraft?.source ?? healthProviders?.refineProvider ?? "local"}</span>
+              <span>TTS: {ttsEnabled ? "enabled" : "off"}</span>
+              <span>Translate: {healthProviders?.translateProvider ?? "pending"}</span>
+            </div>
+          </div>
+        )}
+
+        {process.env.NEXT_PUBLIC_DEBUG_AUDIO === "true" && debugAudioStats && (
+          <div style={{ padding: "8px var(--s-4) 0" }}>
+            <div
+              data-testid="debug-audio-panel"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "10px",
+                padding: "6px 10px",
+                borderRadius: "var(--r-md)",
+                backgroundColor: "var(--canvas)",
+                border: "1px dashed var(--border-strong)",
+                fontSize: "12px",
+                fontFamily: "monospace",
+                color: "var(--ink)",
+              }}
+            >
+              <span>dur: {debugAudioStats.durationSec.toFixed(2)}s</span>
+              <span>rate: {debugAudioStats.sampleRate}Hz</span>
+              <span>rms: {debugAudioStats.rms}</span>
+              <span>peak: {debugAudioStats.peak}</span>
+              <span>clip: {debugAudioStats.clippedSamples}</span>
+              <span>stop: {debugAudioStats.stopReason}</span>
+              {debugAudioUrl && (
+                <a
+                  href={debugAudioUrl}
+                  download={`vani-capture-${debugAudioStats.capturedAt}.wav`}
+                  style={{ textDecoration: "underline", fontWeight: 700 }}
+                >
+                  download.wav
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+        {(liveSync || speechMode === "worker") && !effectiveTtsEnabled && (
           <div style={{ padding: "8px var(--s-4) 0" }}>
             <div
               role="status"
+              data-testid="sync-text-only-audio-badge"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -1040,8 +1361,13 @@ export function App({
                 lang={lang}
                 voiceState={effectiveVoiceState}
                 speechAvailable={speechAvailable}
+                ttsEnabled={effectiveTtsEnabled}
+                audioUnavailable={simulateOutage}
+                audioState={speechPlayback.getAudioState(`prompt:consent:${lang}`)}
                 deletedNotice={deletedNotice}
-                onSpeak={(txt) => void speakAsync(txt)}
+                onPlayPrompt={() => handlePlayPromptAudio("consent")}
+                onReplayPrompt={() => handleReplayPromptAudio("consent")}
+                onPreloadPrompt={() => handlePreloadPromptAudio("consent")}
                 onStopSpeaking={stopSpeaking}
                 onAgree={handleAgreeConsent}
               />
@@ -1052,6 +1378,7 @@ export function App({
               sessionState === "intake_q2" ||
               sessionState === "intake_confirm") && (
               <IntakeScreen
+                key={`intake-${intakeResetKey}`}
                 lang={lang}
                 stage={sessionState}
                 intake={intake}
@@ -1109,7 +1436,12 @@ export function App({
                 voiceState={effectiveVoiceState}
                 activeSpeakingId={speechPlayback.activeId}
                 speechAvailable={speechAvailable}
+                ttsEnabled={effectiveTtsEnabled}
+                cardAudioStates={speechPlayback.audioStates}
                 onToggleCardSpeak={handleToggleCardSpeak}
+                onReplayCard={handleReplayCard}
+                onPlayCardAsync={handlePlayCardAsync}
+                onPreloadCard={handlePreloadCard}
                 onSpeakAsync={speakAsync}
                 onStopSpeaking={stopSpeaking}
                 onStartTeachBack={() => {
@@ -1137,6 +1469,12 @@ export function App({
                 capturedTranscript={capturedTranscript}
                 speechAvailable={speechAvailable}
                 speechError={effectiveVoiceErrorHint}
+                ttsEnabled={effectiveTtsEnabled}
+                questionAudioStates={speechPlayback.audioStates}
+                onPlayQuestionAudio={handlePlayQuestionAudio}
+                onReplayQuestionAudio={handleReplayQuestionAudio}
+                onPreloadQuestionAudio={handlePreloadQuestionAudio}
+                onPlayAffirmationAudio={handlePlayPromptAudio}
                 onSpeakAsync={speakAsync}
                 onStopSpeaking={stopSpeaking}
                 onStartListening={startListening}

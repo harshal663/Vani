@@ -1,4 +1,4 @@
 
-> @vani/api@1.0.0 typecheck /Users/piyush/Vani/workers/api
+> @vani/api@1.0.0 typecheck /Users/piyush/Vani/backend/workers/api
 > tsc --noEmit
 

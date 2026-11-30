@@ -4,6 +4,7 @@ import { IntakeFieldsSchema, type RefineResult } from '@vani/schema';
 import {
   DEFAULT_DRUG_MATCHER,
   REFINE_PROMPT_VERSION,
+  REFINE_SHORT_SKIP_GRAPHEMES,
   buildGeminiRefinePayload,
   checkRefine,
   rulesRefine,
@@ -45,6 +46,7 @@ export interface GeminiRefineConfig {
   timeoutMs?: number;
   maxOutputTokens?: number;
   retryBaseDelayMs?: number;
+  skipMaxGraphemes?: number;
   fetchImpl?: typeof fetch;
   drugMatcher?: DrugMatcher;
   onFallback?: (event: GeminiFallbackEvent) => void;
@@ -110,6 +112,7 @@ export class GeminiRefine implements RefinePort {
   private readonly timeoutMs: number;
   private readonly maxOutputTokens: number;
   private readonly retryBaseDelayMs: number;
+  private readonly skipMaxGraphemes: number;
   private readonly fetchImpl: typeof fetch;
   private readonly drugMatcher: DrugMatcher;
   private readonly onFallback?: (event: GeminiFallbackEvent) => void;
@@ -120,7 +123,11 @@ export class GeminiRefine implements RefinePort {
     this.endpointBase = (config.endpointBase ?? GEMINI_DEFAULT_ENDPOINT_BASE).replace(/\/+$/, '');
     this.timeoutMs = config.timeoutMs ?? GEMINI_DEFAULT_TIMEOUT_MS;
     this.maxOutputTokens = config.maxOutputTokens ?? GEMINI_DEFAULT_MAX_OUTPUT_TOKENS;
-    this.retryBaseDelayMs = config.retryBaseDelayMs ?? 150;
+    this.retryBaseDelayMs = config.retryBaseDelayMs ?? 600;
+    this.skipMaxGraphemes =
+      typeof config.skipMaxGraphemes === 'number' && Number.isFinite(config.skipMaxGraphemes)
+        ? Math.max(0, Math.min(500, Math.trunc(config.skipMaxGraphemes)))
+        : REFINE_SHORT_SKIP_GRAPHEMES;
     this.fetchImpl = config.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
     this.drugMatcher = config.drugMatcher ?? DEFAULT_DRUG_MATCHER;
     this.onFallback = config.onFallback;
@@ -138,7 +145,7 @@ export class GeminiRefine implements RefinePort {
   async refine(input: RefineInput): Promise<RefineResult> {
     const combinedRaw = combineRawInput(input);
 
-    if (!input.skipShortOptimization && shouldSkipLlmRefine(combinedRaw)) {
+    if (!input.skipShortOptimization && shouldSkipLlmRefine(combinedRaw, this.skipMaxGraphemes)) {
       return rulesRefine(input, {
         source: 'rules-short',
         drugMatcher: this.drugMatcher,
@@ -148,7 +155,7 @@ export class GeminiRefine implements RefinePort {
     if (!this.apiKey || this.apiKey.trim().length === 0) {
       return this.fallbackToRules(input, {
         code: 'REFINE_FALLBACK',
-        reason: 'missing_api_key',
+        reason: 'REFINE_UPSTREAM_ERROR:missing_api_key',
       });
     }
 
@@ -191,9 +198,11 @@ export class GeminiRefine implements RefinePort {
           upstreamStatus: err.upstreamStatus,
         });
       }
+      const errName = err instanceof Error ? err.name : 'unknown_error';
+      const typedReason = errName === 'AbortError' ? 'REFINE_TIMEOUT' : `REFINE_UPSTREAM_ERROR:${errName}`;
       return this.fallbackToRules(input, {
         code: 'REFINE_FALLBACK',
-        reason: err instanceof Error ? err.name : 'unknown_error',
+        reason: typedReason,
       });
     }
   }
@@ -234,23 +243,43 @@ export class GeminiRefine implements RefinePort {
             return (await res.json()) as GeminiGenerateContentResponse;
           } catch (jsonErr) {
             throw new RefineBlockedError('Gemini returned invalid JSON envelope.', {
-              reason: 'invalid_envelope_json',
+              reason: 'REFINE_BAD_JSON:envelope',
               cause: jsonErr,
             });
           }
         }
 
+        const retryAfterRaw = res.headers.get('Retry-After');
         await res.body?.cancel().catch(() => {});
         const retryable = res.status === 429 || res.status >= 500;
         if (retryable && attempt < maxAttempts) {
+          const parsedRetrySec = retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim())
+            ? Math.min(3, Math.max(0, Number.parseInt(retryAfterRaw.trim(), 10)))
+            : 0;
           const jitter = Math.floor(Math.random() * Math.max(1, this.retryBaseDelayMs));
-          await sleepMs(this.retryBaseDelayMs + jitter, externalSignal);
+          const delayMs = parsedRetrySec > 0 ? Math.max(this.retryBaseDelayMs, parsedRetrySec * 1000) : this.retryBaseDelayMs + jitter;
+          await sleepMs(delayMs, externalSignal);
           continue;
         }
 
         throw new RefineBlockedError(`Gemini upstream returned HTTP ${res.status}.`, {
-          reason: `http_${res.status}`,
+          reason: `REFINE_UPSTREAM_ERROR:http_${res.status}`,
           upstreamStatus: res.status,
+        });
+      } catch (err) {
+        if (err instanceof RefineBlockedError) {
+          throw err;
+        }
+        const errName = err instanceof Error ? err.name : 'network_error';
+        if (errName === 'AbortError' || controller.signal.aborted) {
+          throw new RefineBlockedError('Gemini request timed out.', {
+            reason: 'REFINE_TIMEOUT',
+            cause: err,
+          });
+        }
+        throw new RefineBlockedError('Gemini upstream network failure.', {
+          reason: `REFINE_UPSTREAM_ERROR:${errName}`,
+          cause: err,
         });
       } finally {
         clearTimeout(timer);
@@ -269,20 +298,20 @@ export class GeminiRefine implements RefinePort {
   } {
     if (payload.promptFeedback?.blockReason) {
       throw new RefineBlockedError('Gemini prompt blocked.', {
-        reason: `prompt_${payload.promptFeedback.blockReason}`,
+        reason: `REFINE_BLOCKED:prompt_${payload.promptFeedback.blockReason}`,
       });
     }
 
     const firstCandidate = payload.candidates?.[0];
     if (!firstCandidate) {
       throw new RefineBlockedError('Gemini returned no candidates.', {
-        reason: 'no_candidates',
+        reason: 'REFINE_BLOCKED:no_candidates',
       });
     }
 
     if (firstCandidate.finishReason && BLOCKED_FINISH_REASONS.has(firstCandidate.finishReason)) {
       throw new RefineBlockedError(`Gemini candidate blocked (${firstCandidate.finishReason}).`, {
-        reason: firstCandidate.finishReason,
+        reason: `REFINE_BLOCKED:${firstCandidate.finishReason}`,
       });
     }
 
@@ -290,7 +319,7 @@ export class GeminiRefine implements RefinePort {
     const textPart = parts.find((p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0);
     if (!textPart?.text) {
       throw new RefineBlockedError('Gemini candidate returned empty text.', {
-        reason: 'empty_candidate_text',
+        reason: 'REFINE_BAD_JSON:empty_candidate_text',
       });
     }
 
@@ -299,7 +328,7 @@ export class GeminiRefine implements RefinePort {
       rawParsed = JSON.parse(textPart.text);
     } catch (err) {
       throw new RefineBlockedError('Gemini structured output was invalid JSON.', {
-        reason: 'malformed_candidate_json',
+        reason: 'REFINE_BAD_JSON:malformed_candidate_json',
         cause: err,
       });
     }
@@ -307,7 +336,7 @@ export class GeminiRefine implements RefinePort {
     const validated = GeminiCandidateOutputSchema.safeParse(rawParsed);
     if (!validated.success) {
       throw new RefineBlockedError('Gemini structured output failed schema validation.', {
-        reason: 'schema_mismatch',
+        reason: 'REFINE_BAD_JSON:schema_mismatch',
       });
     }
 

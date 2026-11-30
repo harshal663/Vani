@@ -21,9 +21,9 @@
     ],
     "paths": {
       "@/*": ["./*"],
-      "@vani/api-client": ["../../packages/api-client/src/index.ts"],
-      "@vani/schema": ["../../packages/schema/src/index.ts"],
-      "@vani/templates": ["../../packages/templates/src/index.ts"]
+      "@vani/api-client": ["../../backend/packages/api-client/src/index.ts"],
+      "@vani/schema": ["../../backend/packages/schema/src/index.ts"],
+      "@vani/templates": ["../../backend/packages/templates/src/index.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

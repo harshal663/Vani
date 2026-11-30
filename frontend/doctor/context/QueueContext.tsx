@@ -1,4 +1,4 @@
-// purpose: Doctor queue state provider syncing Worker /v1 dashboard & sessions with seamless local fallback.
+// purpose: Doctor queue state provider syncing real-time Worker /v1 dashboard, session snapshots, and WS events with offline fallback.
 'use client';
 
 import React, {
@@ -12,7 +12,10 @@ import React, {
 } from 'react';
 import {
   VaniSessionSocket,
+  type ClinicalBrief,
+  type DashboardResponse,
   type IntakeState,
+  type SessionSnapshot,
   type WsEvent,
 } from '@vani/api-client';
 import {
@@ -22,15 +25,26 @@ import {
   PatientStatus,
 } from '@/lib/mockPatients';
 import {
+  applyTranslationReadyToBrief,
   clearDoctorDraft,
   createDoctorApiClient,
+  deriveTeachbackSummaryFromWorkerResults,
+  ensureDoctorAuth,
   fetchClinicDashboard,
   getAllSessionMappings,
   getConfiguredApiBase,
   getStoredDoctorAuth,
   isBackendEnabled,
+  resolveBriefTranslateStatus,
+  resolveRelatedSessionKeys,
+  saveMappedBackendSession,
+  type IntakeTranslationReadyPayload,
   type StoredDoctorAuth,
 } from '@/lib/backendTransport';
+import {
+  mapDashboardRowToPatientRecord,
+  sortQueuePatients,
+} from '@/lib/queueSync';
 
 export interface TeachbackMissedMedicine {
   medicineName: string;
@@ -70,9 +84,13 @@ export interface CompleteConsultationOptions {
 
 interface QueueContextValue {
   patients: PatientRecord[];
+  dashboardData: DashboardResponse | null;
+  lastSyncedAt: number | null;
   prescriptionsByPatient: Record<string, MedicationItem[]>;
   teachbackStatusById: Record<string, TeachbackStatusInfo>;
   intakeStatusById: Record<string, IntakeStatusInfo>;
+  clinicalBriefById: Record<string, ClinicalBrief>;
+  translationById: Record<string, IntakeTranslationReadyPayload>;
   syncError: boolean;
   backendConnected: boolean;
   doctorAuth: StoredDoctorAuth | null;
@@ -83,6 +101,11 @@ interface QueueContextValue {
   getPatientById: (id: string) => PatientRecord | undefined;
   updatePatientStatus: (id: string, status: PatientStatus) => void;
   updateIntakeStatus: (id: string, status: IntakeStatusInfo | null) => void;
+  updateClinicalBrief: (id: string, brief: ClinicalBrief | null) => void;
+  applyIntakeTranslationReady: (
+    sessionId: string,
+    payload: IntakeTranslationReadyPayload
+  ) => void;
   addWalkInPatient: (patient: PatientRecord) => void;
   savePatientPrescription: (id: string, items: MedicationItem[]) => void;
   completeConsultation: (
@@ -96,7 +119,13 @@ interface QueueContextValue {
 const QueueContext = createContext<QueueContextValue | null>(null);
 
 export function QueueProvider({ children }: { children: React.ReactNode }) {
-  const [patients, setPatients] = useState<PatientRecord[]>(INITIAL_PATIENTS);
+  const [patients, setPatients] = useState<PatientRecord[]>(() =>
+    isBackendEnabled() ? [] : INITIAL_PATIENTS
+  );
+  const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(
+    null
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [prescriptionsByPatient, setPrescriptionsByPatient] = useState<
     Record<string, MedicationItem[]>
   >({});
@@ -106,13 +135,40 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
   const [intakeStatusById, setIntakeStatusById] = useState<
     Record<string, IntakeStatusInfo>
   >({});
+  const [clinicalBriefById, setClinicalBriefById] = useState<
+    Record<string, ClinicalBrief>
+  >({});
+  const [translationById, setTranslationById] = useState<
+    Record<string, IntakeTranslationReadyPayload>
+  >({});
   const [syncError, setSyncError] = useState<boolean>(false);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
   const [doctorAuth, setDoctorAuth] = useState<StoredDoctorAuth | null>(null);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
   const mountedRef = useRef<boolean>(true);
   const queueSocketsRef = useRef<Map<string, VaniSessionSocket>>(new Map());
+  const snapshotsRef = useRef<
+    Map<string, { metaKey: string; snapshot: SessionSnapshot }>
+  >(new Map());
+  const dashboardRef = useRef<DashboardResponse | null>(null);
+  const patientsRef = useRef<PatientRecord[]>(patients);
+  const clinicalBriefRef = useRef<Record<string, ClinicalBrief>>(clinicalBriefById);
+  const intakeStatusRef = useRef<Record<string, IntakeStatusInfo>>(intakeStatusById);
+  const wsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    patientsRef.current = patients;
+  }, [patients]);
+
+  useEffect(() => {
+    clinicalBriefRef.current = clinicalBriefById;
+  }, [clinicalBriefById]);
+
+  useEffect(() => {
+    intakeStatusRef.current = intakeStatusById;
+  }, [intakeStatusById]);
 
   const dismissToast = useCallback(() => {
     setToastMessage(null);
@@ -125,18 +181,32 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
     }, 4500);
   }, []);
 
+  const rebuildPatientsFromDashboard = useCallback(
+    (
+      dashboard: DashboardResponse,
+      briefs: Record<string, ClinicalBrief>,
+      intakeStatuses: Record<string, IntakeStatusInfo>
+    ) => {
+      const existingById = new Map(patientsRef.current.map((p) => [p.id, p]));
+      const mapped = dashboard.sessions.map((row, idx) => {
+        const cached = snapshotsRef.current.get(row.sessionId)?.snapshot ?? null;
+        return mapDashboardRowToPatientRecord({
+          row,
+          index: idx,
+          snapshot: cached,
+          liveBrief: briefs[row.sessionId] ?? null,
+          intakeStatus: intakeStatuses[row.sessionId] ?? null,
+          existing: existingById.get(row.sessionId),
+        });
+      });
+      setPatients(sortQueuePatients(mapped));
+    },
+    []
+  );
+
   const updateIntakeStatus = useCallback(
     (id: string, status: IntakeStatusInfo | null) => {
-      const mappings = getAllSessionMappings();
-      const relatedIds = new Set<string>([id]);
-      if (mappings[id]?.sessionId) {
-        relatedIds.add(mappings[id].sessionId);
-      }
-      for (const [patientId, info] of Object.entries(mappings)) {
-        if (info.sessionId === id) {
-          relatedIds.add(patientId);
-        }
-      }
+      const relatedIds = resolveRelatedSessionKeys(id, getAllSessionMappings());
 
       setIntakeStatusById((prev) => {
         const next = { ...prev };
@@ -147,14 +217,126 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
             next[key] = status;
           }
         }
+        intakeStatusRef.current = next;
+        if (dashboardRef.current) {
+          rebuildPatientsFromDashboard(
+            dashboardRef.current,
+            clinicalBriefRef.current,
+            next
+          );
+        }
         return next;
       });
     },
-    []
+    [rebuildPatientsFromDashboard]
   );
 
+  const updateClinicalBrief = useCallback(
+    (id: string, brief: ClinicalBrief | null) => {
+      const relatedIds = resolveRelatedSessionKeys(id, getAllSessionMappings());
+
+      setClinicalBriefById((prev) => {
+        const next = { ...prev };
+        for (const key of relatedIds) {
+          if (brief === null) {
+            delete next[key];
+          } else {
+            const existing = prev[key];
+            const shouldKeepExistingTranslation =
+              existing &&
+              (existing.rev ?? 0) === (brief.rev ?? 0) &&
+              resolveBriefTranslateStatus(brief) === 'pending' &&
+              resolveBriefTranslateStatus(existing) !== 'pending';
+            next[key] = shouldKeepExistingTranslation
+              ? applyTranslationReadyToBrief(brief, {
+                  briefEn: existing.briefEn ?? null,
+                  translateStatus: resolveBriefTranslateStatus(existing),
+                  translateProvider: existing.translateProvider ?? null,
+                })
+              : brief;
+          }
+        }
+        clinicalBriefRef.current = next;
+        if (dashboardRef.current) {
+          rebuildPatientsFromDashboard(
+            dashboardRef.current,
+            next,
+            intakeStatusRef.current
+          );
+        }
+        return next;
+      });
+
+      if (brief && resolveBriefTranslateStatus(brief) !== 'pending') {
+        const patch: IntakeTranslationReadyPayload = {
+          briefEn: brief.briefEn ?? null,
+          translateStatus: resolveBriefTranslateStatus(brief),
+          translateProvider: brief.translateProvider ?? null,
+        };
+        setTranslationById((prev) => {
+          const next = { ...prev };
+          for (const key of relatedIds) {
+            next[key] = patch;
+          }
+          return next;
+        });
+      }
+    },
+    [rebuildPatientsFromDashboard]
+  );
+
+  const applyIntakeTranslationReady = useCallback(
+    (sessionId: string, payload: IntakeTranslationReadyPayload) => {
+      const relatedIds = resolveRelatedSessionKeys(
+        sessionId,
+        getAllSessionMappings()
+      );
+
+      setTranslationById((prev) => {
+        const next = { ...prev };
+        for (const key of relatedIds) {
+          next[key] = payload;
+        }
+        return next;
+      });
+
+      setClinicalBriefById((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const key of relatedIds) {
+          const existing = prev[key];
+          if (existing) {
+            next[key] = applyTranslationReadyToBrief(existing, payload);
+            changed = true;
+          }
+        }
+        if (changed) {
+          clinicalBriefRef.current = next;
+          if (dashboardRef.current) {
+            rebuildPatientsFromDashboard(
+              dashboardRef.current,
+              next,
+              intakeStatusRef.current
+            );
+          }
+        }
+        return changed ? next : prev;
+      });
+    },
+    [rebuildPatientsFromDashboard]
+  );
+
+  const refreshSyncRef = useRef<() => Promise<void>>(async () => {});
+  const scheduleLiveRefresh = useCallback(() => {
+    if (wsRefreshTimerRef.current !== null) return;
+    wsRefreshTimerRef.current = setTimeout(() => {
+      wsRefreshTimerRef.current = null;
+      void refreshSyncRef.current();
+    }, 150);
+  }, []);
+
   const syncQueueSockets = useCallback(
-    (openSessionIds: string[], auth: StoredDoctorAuth | null) => {
+    (activeSessionIds: string[], auth: StoredDoctorAuth | null) => {
       const sockets = queueSocketsRef.current;
       if (!isBackendEnabled() || !auth) {
         for (const [sid, sock] of sockets.entries()) {
@@ -164,7 +346,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const desired = new Set(openSessionIds.slice(0, 5));
+      const desired = new Set(activeSessionIds.slice(0, 20));
       for (const [sid, sock] of sockets.entries()) {
         if (!desired.has(sid)) {
           sock.disconnect();
@@ -190,8 +372,42 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
                 rev: evt.payload.rev ?? 1,
                 retries: evt.payload.retries ?? 0,
               });
+              updateClinicalBrief(evt.sessionId, evt.payload);
+              scheduleLiveRefresh();
+            } else if (evt.event === 'intake.translation_ready') {
+              applyIntakeTranslationReady(evt.sessionId, evt.payload);
+            } else if (evt.event === 'rx.locked') {
+              const relatedIds = resolveRelatedSessionKeys(
+                evt.sessionId,
+                getAllSessionMappings()
+              );
+              const mappedItems = evt.payload.items.map((item, idx) => ({
+                id: `${evt.sessionId}-v${evt.payload.version}-${idx}`,
+                medicineName: item.drugName,
+                dosage: item.strength,
+                frequency: `${item.slots.includes('M') ? 1 : 0}-${item.slots.includes('A') ? 1 : 0}-${item.slots.includes('N') ? 1 : 0}`,
+                duration: item.days ? `${item.days} days` : 'PRN',
+                specialNotes: `${item.food} food`,
+              }));
+              setPrescriptionsByPatient((prev) => {
+                const next = { ...prev };
+                for (const key of relatedIds) {
+                  next[key] = mappedItems;
+                }
+                return next;
+              });
+              scheduleLiveRefresh();
+            } else if (evt.event === 'teachback.result') {
+              const cached = snapshotsRef.current.get(evt.sessionId);
+              if (cached) {
+                snapshotsRef.current.delete(evt.sessionId);
+              }
+              scheduleLiveRefresh();
             } else if (evt.event === 'session.state') {
               const snap = evt.payload;
+              if (snap.brief) {
+                updateClinicalBrief(snap.sessionId, snap.brief);
+              }
               if (snap.intakeState) {
                 updateIntakeStatus(snap.sessionId, {
                   state: snap.intakeState,
@@ -212,6 +428,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
                 closedSock.disconnect();
                 sockets.delete(evt.sessionId);
               }
+              scheduleLiveRefresh();
             }
           },
         });
@@ -219,7 +436,12 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
         sock.connect();
       }
     },
-    [updateIntakeStatus]
+    [
+      applyIntakeTranslationReady,
+      scheduleLiveRefresh,
+      updateClinicalBrief,
+      updateIntakeStatus,
+    ]
   );
 
   const refreshSync = useCallback(async () => {
@@ -233,6 +455,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
 
         const storedAuth = getStoredDoctorAuth();
         setDoctorAuth(storedAuth);
+        dashboardRef.current = dashboard;
         setBackendConnected(true);
         syncedFromWorker = true;
 
@@ -242,12 +465,61 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
           sessionToPatientId.set(info.sessionId, patientId);
         }
 
-        const openSessionIds: string[] = [];
+        // Hydrate full SessionSnapshot for recent sessions whose metadata changed or lacks cached snapshot.
+        const client = createDoctorApiClient();
+        if (storedAuth?.token) {
+          client.setDoctorToken(storedAuth.token);
+        }
+        const rowsToFetch = dashboard.sessions.slice(0, 15).filter((row) => {
+          const metaKey = `${row.status}:${row.rxVersion}:${row.flaggedCount}:${row.intakeBadge ?? ''}:${row.urgentFlagCount ?? 0}`;
+          return snapshotsRef.current.get(row.sessionId)?.metaKey !== metaKey;
+        });
+
+        if (rowsToFetch.length > 0 && storedAuth?.token) {
+          await Promise.allSettled(
+            rowsToFetch.map(async (row) => {
+              const snap = await client.getSession(row.sessionId);
+              const metaKey = `${row.status}:${row.rxVersion}:${row.flaggedCount}:${row.intakeBadge ?? ''}:${row.urgentFlagCount ?? 0}`;
+              snapshotsRef.current.set(row.sessionId, { metaKey, snapshot: snap });
+            })
+          );
+          if (!mountedRef.current) return;
+        }
+
+        const mergedBriefs = { ...clinicalBriefRef.current };
+        const mergedIntake = { ...intakeStatusRef.current };
+        const activeSocketSessionIds: string[] = [];
+
         for (const row of dashboard.sessions) {
-          if (row.status === 'open') {
-            openSessionIds.push(row.sessionId);
+          if (row.status !== 'closed') {
+            activeSocketSessionIds.push(row.sessionId);
           }
-          const info: TeachbackStatusInfo = {
+          const snap = snapshotsRef.current.get(row.sessionId)?.snapshot;
+          if (snap?.brief) {
+            const existing = mergedBriefs[row.sessionId];
+            mergedBriefs[row.sessionId] = existing
+              ? existing.rev !== snap.brief.rev ||
+                (resolveBriefTranslateStatus(existing) === 'pending' &&
+                  resolveBriefTranslateStatus(snap.brief) !== 'pending')
+                ? snap.brief
+                : existing
+              : snap.brief;
+          }
+          if (snap?.intakeState) {
+            mergedIntake[row.sessionId] = {
+              state: snap.intakeState,
+              rev: snap.intakeRev ?? 0,
+              retries: snap.brief?.retries ?? 0,
+            };
+          } else if (snap?.brief?.state) {
+            mergedIntake[row.sessionId] = {
+              state: snap.brief.state,
+              rev: snap.brief.rev ?? 1,
+              retries: snap.brief.retries ?? 0,
+            };
+          }
+
+          let info: TeachbackStatusInfo = {
             status:
               row.flaggedCount > 0
                 ? 'needs_followup'
@@ -256,19 +528,54 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
                   : 'pending',
             missedCount: row.flaggedCount,
           };
+          if (snap && snap.teachbackResults.length > 0) {
+            const summary = deriveTeachbackSummaryFromWorkerResults(
+              snap.teachbackResults
+            );
+            info = {
+              status: summary.status,
+              missedCount: summary.missedMedicines.length,
+              missedMedicines: summary.missedMedicines,
+            };
+          }
+
           nextMap[row.sessionId] = info;
           const mappedPatientId = sessionToPatientId.get(row.sessionId);
           if (mappedPatientId) {
             nextMap[mappedPatientId] = info;
+            if (mergedBriefs[row.sessionId]) {
+              mergedBriefs[mappedPatientId] = mergedBriefs[row.sessionId]!;
+            }
+            if (mergedIntake[row.sessionId]) {
+              mergedIntake[mappedPatientId] = mergedIntake[row.sessionId]!;
+            }
           }
         }
-        syncQueueSockets(openSessionIds, storedAuth);
+
+        clinicalBriefRef.current = mergedBriefs;
+        intakeStatusRef.current = mergedIntake;
+        setDashboardData(dashboard);
+        setClinicalBriefById(mergedBriefs);
+        setIntakeStatusById(mergedIntake);
+        setTeachbackStatusById(nextMap);
+        rebuildPatientsFromDashboard(dashboard, mergedBriefs, mergedIntake);
+        setLastSyncedAt(Math.floor(Date.now() / 1000));
+        setSyncError(false);
+        setIsHydrated(true);
+
+        syncQueueSockets(activeSocketSessionIds, storedAuth);
+        return;
       } catch {
         if (mountedRef.current) {
           setBackendConnected(false);
           setDoctorAuth(getStoredDoctorAuth());
         }
       }
+    }
+
+    // Offline / non-backend fallback: preserve INITIAL_PATIENTS + /api/sessions
+    if (mountedRef.current && patientsRef.current.length === 0) {
+      setPatients(INITIAL_PATIENTS);
     }
 
     try {
@@ -305,36 +612,40 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
         }
 
         setTeachbackStatusById(nextMap);
-        setSyncError(false);
+        setSyncError(isBackendEnabled() && !syncedFromWorker);
+        setIsHydrated(true);
         return;
       }
     } catch {
-      // Fall through to check whether Worker sync succeeded
+      // Fall through
     }
 
     if (!mountedRef.current) return;
-    if (syncedFromWorker) {
-      setTeachbackStatusById(nextMap);
-      setSyncError(false);
-    } else {
-      setSyncError(true);
-    }
-  }, []);
+    setSyncError(!syncedFromWorker);
+    setIsHydrated(true);
+  }, [rebuildPatientsFromDashboard, syncQueueSockets]);
+
+  useEffect(() => {
+    refreshSyncRef.current = refreshSync;
+  }, [refreshSync]);
 
   useEffect(() => {
     mountedRef.current = true;
-    setIsHydrated(true);
     setDoctorAuth(getStoredDoctorAuth());
 
     void refreshSync();
     const interval = setInterval(() => {
       void refreshSync();
-    }, 5000);
+    }, 3000);
 
     const sockets = queueSocketsRef.current;
     return () => {
       mountedRef.current = false;
       clearInterval(interval);
+      if (wsRefreshTimerRef.current !== null) {
+        clearTimeout(wsRefreshTimerRef.current);
+        wsRefreshTimerRef.current = null;
+      }
       for (const sock of sockets.values()) {
         sock.disconnect();
       }
@@ -355,16 +666,42 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
 
   const addWalkInPatient = useCallback(
     (patient: PatientRecord) => {
-      setPatients((prev) =>
-        [...prev, patient].sort((a, b) =>
-          a.appointmentTime.localeCompare(b.appointmentTime)
-        )
-      );
+      if (isBackendEnabled()) {
+        void (async () => {
+          try {
+            const client = createDoctorApiClient();
+            const auth = await ensureDoctorAuth(client);
+            if (!auth) {
+              throw new Error('Auth unavailable');
+            }
+            const created = await client.createSession({
+              patientLabel: patient.name.trim() || 'Anonymous Patient',
+              lang: 'mr-IN',
+            });
+            saveMappedBackendSession(created.sessionId, created);
+            showToast(
+              `Live anonymous session ${created.sessionId} created — open or copy patient link to submit intake.`
+            );
+            await refreshSync();
+            return;
+          } catch {
+            if (mountedRef.current) {
+              setPatients((prev) => sortQueuePatients([...prev, patient]));
+              showToast(
+                `Walk-in patient ${patient.name} added locally (#${patient.queueNumber}).`
+              );
+            }
+          }
+        })();
+        return;
+      }
+
+      setPatients((prev) => sortQueuePatients([...prev, patient]));
       showToast(
         `Walk-in patient ${patient.name} added to queue (#${patient.queueNumber}).`
       );
     },
-    [showToast]
+    [refreshSync, showToast]
   );
 
   const savePatientPrescription = useCallback((id: string, items: MedicationItem[]) => {
@@ -392,23 +729,27 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
       );
       clearDoctorDraft(id);
 
-      void fetch('/api/sessions/' + encodeURIComponent(id), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items }),
-      })
-        .then((res) => {
-          if (!res.ok && !options?.alreadyLockedOnWorker && mountedRef.current) {
-            setSyncError(true);
-          } else if (res.ok) {
-            void refreshSync();
-          }
+      if (options?.alreadyLockedOnWorker) {
+        void refreshSync();
+      } else {
+        void fetch('/api/sessions/' + encodeURIComponent(id), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
         })
-        .catch(() => {
-          if (!options?.alreadyLockedOnWorker && mountedRef.current) {
-            setSyncError(true);
-          }
-        });
+          .then((res) => {
+            if (!res.ok && mountedRef.current) {
+              setSyncError(true);
+            } else if (res.ok) {
+              void refreshSync();
+            }
+          })
+          .catch(() => {
+            if (mountedRef.current) {
+              setSyncError(true);
+            }
+          });
+      }
 
       if (target) {
         showToast(
@@ -422,9 +763,13 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       patients,
+      dashboardData,
+      lastSyncedAt,
       prescriptionsByPatient,
       teachbackStatusById,
       intakeStatusById,
+      clinicalBriefById,
+      translationById,
       syncError,
       backendConnected,
       doctorAuth,
@@ -435,6 +780,8 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
       getPatientById,
       updatePatientStatus,
       updateIntakeStatus,
+      updateClinicalBrief,
+      applyIntakeTranslationReady,
       addWalkInPatient,
       savePatientPrescription,
       completeConsultation,
@@ -442,9 +789,13 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       patients,
+      dashboardData,
+      lastSyncedAt,
       prescriptionsByPatient,
       teachbackStatusById,
       intakeStatusById,
+      clinicalBriefById,
+      translationById,
       syncError,
       backendConnected,
       doctorAuth,
@@ -455,6 +806,8 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
       getPatientById,
       updatePatientStatus,
       updateIntakeStatus,
+      updateClinicalBrief,
+      applyIntakeTranslationReady,
       addWalkInPatient,
       savePatientPrescription,
       completeConsultation,

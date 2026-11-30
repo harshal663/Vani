@@ -1,4 +1,4 @@
-// File: /Users/piyush/Vani/apps/doctor/app/api/intake/route.ts
+// File: /Users/piyush/Vani/frontend/doctor/app/api/intake/route.ts
 import * as entry from '../../../../../app/api/intake/route.js'
 import type { NextRequest } from 'next/server.js'
 

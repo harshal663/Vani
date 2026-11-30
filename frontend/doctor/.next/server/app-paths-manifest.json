@@ -1,12 +1,12 @@
 {
   "/_not-found/page": "app/_not-found/page.js",
   "/api/consent/route": "app/api/consent/route.js",
-  "/api/sessions/route": "app/api/sessions/route.js",
   "/api/intake/route": "app/api/intake/route.js",
   "/api/sessions/[id]/route": "app/api/sessions/[id]/route.js",
   "/api/teachback/route": "app/api/teachback/route.js",
-  "/patient/[id]/page": "app/patient/[id]/page.js",
+  "/api/sessions/route": "app/api/sessions/route.js",
   "/login/page": "app/login/page.js",
-  "/dashboard/page": "app/dashboard/page.js",
-  "/page": "app/page.js"
+  "/page": "app/page.js",
+  "/patient/[id]/page": "app/patient/[id]/page.js",
+  "/dashboard/page": "app/dashboard/page.js"
 }

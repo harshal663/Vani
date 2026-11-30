@@ -515,11 +515,48 @@ export function deriveTeachbackSummaryFromWorkerResults(
   };
 }
 
+export interface DoctorHealthProviders {
+  sttProvider: string;
+  refineProvider: string;
+  translateProvider: string;
+  ttsEnabled: boolean;
+}
+
+export async function fetchDoctorHealthProviders(): Promise<DoctorHealthProviders | null> {
+  if (!isBackendEnabled()) return null;
+  try {
+    const res = await createDoctorApiClient().health();
+    return {
+      sttProvider: res.sttProvider,
+      refineProvider: res.refineProvider ?? 'rules',
+      translateProvider: res.translateProvider ?? 'pending',
+      ttsEnabled: Boolean(res.ttsEnabled),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function isOfflineOrNetworkError(error: unknown): boolean {
   if (isVaniApiError(error)) {
     return error.status >= 500;
   }
   return error instanceof TypeError || error instanceof Error;
 }
+
+export {
+  applyIntakeTranslationEventToSnapshot,
+  applyTranslationReadyToBrief,
+  applyWsEventToQueueBriefState,
+  getTranslationLabelForStatus,
+  mergeFresherClinicalBrief,
+  resolveBriefTranslateStatus,
+  resolveBriefTranslationView,
+  resolveRelatedSessionKeys,
+  type BriefTranslationView,
+  type IntakeTranslationReadyPayload,
+  type QueueBriefSyncState,
+  type QueueIntakeStatusRecord,
+} from './briefTranslation';
 
 export { isVaniApiError };

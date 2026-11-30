@@ -768,31 +768,53 @@ paths:
                   needsHuman: कृपया ही गोळी घेण्यापूर्वी डॉक्टर किंवा फार्मासिस्टना विचारा.
   /v1/tts:
     post:
-      summary: TTS synthesis (deferred; returns 501 NOT_INTEGRATED)
+      summary: Abuse-guarded TTS synthesis for locked Rx items or whitelisted prompts
+        (501 when TTS_ENABLED=false)
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - text
+              oneOf:
+                - type: object
+                  required:
+                    - kind
+                    - sessionId
+                    - itemIndex
+                - type: object
+                  required:
+                    - kind
+                    - promptId
             example:
-              text: सकाळी आणि रात्री जेवणानंतर घ्या.
-              voice: mr-IN-Chirp3-HD-Kore
+              kind: rx_item
+              sessionId: sess_demo_001
+              itemIndex: 0
+              lang: mr-IN
+              purpose: instruction
       responses:
         "200":
-          description: Future TTS audio response schema
+          description: Cached or synthesized Chirp 3 HD TTS audio URL (sets X-Cache
+            HIT|MISS)
           content:
             application/json:
               schema:
                 type: object
               example:
-                audioUrl: https://audio.vani.example/abc.mp3
+                audioUrl: /v1/tts/audio/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.mp3
                 cached: true
                 voice: mr-IN-Chirp3-HD-Kore
+        "422":
+          description: Arbitrary text prohibited (TTS_TEXT_NOT_ALLOWED)
+          content:
+            application/problem+json:
+              schema: *a1
+        "429":
+          description: TTS rate limit or upstream quota exceeded (TTS_QUOTA)
+          content:
+            application/problem+json:
+              schema: *a1
         "501":
-          description: TTS deferred in this build
+          description: TTS disabled (TTS_ENABLED=false)
           content:
             application/problem+json:
               schema: *a1
@@ -805,6 +827,45 @@ paths:
                 audioUrl: null
                 cached: false
                 voice: mr-IN-Chirp3-HD-Kore
+        "502":
+          description: Upstream Google TTS error (TTS_UPSTREAM_ERROR)
+          content:
+            application/problem+json:
+              schema: *a1
+        "503":
+          description: Google TTS API key not configured (TTS_NOT_CONFIGURED)
+          content:
+            application/problem+json:
+              schema: *a1
+  /v1/tts/audio/{key}:
+    get:
+      summary: Serve immutable R2-cached Chirp 3 HD audio asset by SHA-256 cache key
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-f0-9]{64}\.(mp3|ogg|wav)$
+      responses:
+        "200":
+          description: "Cached audio stream with Cache-Control immutable and X-Cache: HIT"
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+              example: base64-or-binary-mp3-audio-stream
+        "404":
+          description: Cached audio not found
+          content:
+            application/problem+json:
+              schema: *a1
+        "501":
+          description: TTS disabled
+          content:
+            application/problem+json:
+              schema: *a1
   /v1/dashboard:
     get:
       summary: Clinic counts and teach-back pass rates (CSV via ?format=csv)

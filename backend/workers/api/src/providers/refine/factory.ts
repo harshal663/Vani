@@ -3,6 +3,7 @@ import { DRUG_DICTIONARY } from '@vani/parser';
 import type { RefineResult } from '@vani/schema';
 import {
   MockRefine,
+  REFINE_SHORT_SKIP_GRAPHEMES,
   createDrugMatcher,
   rulesRefine,
   shouldSkipLlmRefine,
@@ -13,9 +14,17 @@ import type { RefineInput, RefinePort } from './ports.js';
 
 export interface RefineProviderEnv {
   REFINE_PROVIDER?: string;
+  REFINE_SKIP_MAX_GRAPHEMES?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GEMINI_ENDPOINT_BASE?: string;
+}
+
+function parseSkipMaxGraphemes(raw?: string): number {
+  if (!raw || !raw.trim()) return REFINE_SHORT_SKIP_GRAPHEMES;
+  const n = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(n)) return REFINE_SHORT_SKIP_GRAPHEMES;
+  return Math.max(0, Math.min(500, n));
 }
 
 export interface RefineFactoryOptions {
@@ -39,13 +48,16 @@ export function createParserDrugMatcher(): DrugMatcher {
 export class RulesRefineAdapter implements RefinePort {
   readonly providerId = 'rules';
   private readonly drugMatcher: DrugMatcher;
+  private readonly skipMaxGraphemes: number;
 
-  constructor(drugMatcher?: DrugMatcher) {
+  constructor(drugMatcher?: DrugMatcher, skipMaxGraphemes: number = REFINE_SHORT_SKIP_GRAPHEMES) {
     this.drugMatcher = drugMatcher ?? createParserDrugMatcher();
+    this.skipMaxGraphemes = skipMaxGraphemes;
   }
 
   async refine(input: RefineInput): Promise<RefineResult> {
-    const isShort = !input.skipShortOptimization && shouldSkipLlmRefine(input.transcript);
+    const isShort =
+      !input.skipShortOptimization && shouldSkipLlmRefine(input.transcript, this.skipMaxGraphemes);
     return rulesRefine(input, {
       source: isShort ? 'rules-short' : 'rules',
       drugMatcher: this.drugMatcher,
@@ -80,12 +92,13 @@ export function createRefineProvider(
   options: RefineFactoryOptions = {}
 ): RefinePort {
   const mode = (env.REFINE_PROVIDER ?? 'rules').trim().toLowerCase();
+  const skipMaxGraphemes = parseSkipMaxGraphemes(env.REFINE_SKIP_MAX_GRAPHEMES);
   const drugMatcher = options.drugMatcher ?? createParserDrugMatcher();
 
   switch (mode) {
     case '':
     case 'rules':
-      return new RulesRefineAdapter(drugMatcher);
+      return new RulesRefineAdapter(drugMatcher, skipMaxGraphemes);
     case 'mock':
       return new MockRefineAdapter(drugMatcher);
     case 'gemini':
@@ -95,6 +108,7 @@ export function createRefineProvider(
         endpointBase: env.GEMINI_ENDPOINT_BASE || undefined,
         timeoutMs: options.timeoutMs,
         retryBaseDelayMs: options.retryBaseDelayMs,
+        skipMaxGraphemes,
         fetchImpl: options.fetchImpl,
         drugMatcher,
         onFallback: options.onFallback,

@@ -21,7 +21,7 @@ import { clearCatalogCache } from '../../backend/workers/api/src/routes/catalog.
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(__dirname, '../..');
-const MIGRATIONS_DIR = resolve(REPO_ROOT, 'migrations');
+const MIGRATIONS_DIR = resolve(REPO_ROOT, 'backend/migrations');
 const SQL_INIT = readFileSync(resolve(MIGRATIONS_DIR, '0001_init.sql'), 'utf8');
 const SQL_SEED = readFileSync(resolve(MIGRATIONS_DIR, '0002_seed.sql'), 'utf8');
 

@@ -1,4 +1,4 @@
 
-> @vani/session-room@1.0.0 lint /Users/piyush/Vani/workers/session-room
+> @vani/session-room@1.0.0 lint /Users/piyush/Vani/backend/workers/session-room
 > tsc --noEmit
 

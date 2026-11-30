@@ -183,6 +183,20 @@ export function VoiceDock({
                 )}
               </button>
             </div>
+
+            {isListening && (
+              <button
+                type="button"
+                className="btn btn-ghost-deep btn-sm-pill"
+                data-testid="voice-stop-btn"
+                onClick={onStopListening}
+                aria-label={labels.stopDone}
+                style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+              >
+                <Square size={16} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                <span>{labels.stopDone}</span>
+              </button>
+            )}
           </div>
 
           {!isProcessing && (

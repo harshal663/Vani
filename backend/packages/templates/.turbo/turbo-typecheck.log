@@ -1,4 +1,4 @@
 
-> @vani/templates@1.0.0 typecheck /Users/piyush/Vani/packages/templates
+> @vani/templates@1.0.0 typecheck /Users/piyush/Vani/backend/packages/templates
 > tsc --noEmit
 

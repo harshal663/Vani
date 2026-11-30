@@ -37,6 +37,9 @@ export interface PatientRecord {
   appointmentDisplay: string; // Formatted e.g. 09:15 AM
   slotGroup: 'morning' | 'afternoon';
   status: PatientStatus;
+  createdAt?: number;
+  intakeBadge?: string | null;
+  urgentFlagCount?: number;
   avatarBg: string;
   avatarInitials: string;
   avatarTone: string;

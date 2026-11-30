@@ -22,7 +22,14 @@
     "e2e:demo": "pnpm tsx scripts/e2e-demo.ts",
     "live:muse": "pnpm tsx scripts/live-muse.ts",
     "live:gemini": "pnpm tsx scripts/live-gemini.ts",
-    "test:e2e:ui": "pnpm exec playwright test"
+    "stt:lab": "pnpm tsx scripts/stt-lab.ts",
+    "tts:verify": "pnpm tsx scripts/tts-verify.ts",
+    "test:e2e:ui": "pnpm exec playwright test",
+    "docker:up": "bash scripts/docker-up.sh",
+    "docker:down": "bash scripts/docker-down.sh",
+    "docker:reset": "bash scripts/docker-reset.sh",
+    "docker:logs": "bash scripts/docker-logs.sh",
+    "docker:smoke": "bash scripts/docker-smoke.sh"
   },
   "devDependencies": {
     "@opennextjs/cloudflare": "^1.0.0-beta.5",

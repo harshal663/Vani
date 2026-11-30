@@ -5,6 +5,32 @@ import type { ValidatedWavMeta } from './types.js';
 export const MAX_WAV_BYTES = 32 * 1024 * 1024;
 export const MAX_MUSE_DURATION_SEC = 600;
 export const MAX_HEADER_PEEK_BYTES = 4096;
+const MAX_DRAIN_ON_REJECT_BYTES = 1024 * 1024;
+
+async function releaseAndDrainBounded(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  reachedEnd: boolean,
+  alreadyReadBytes: number
+): Promise<void> {
+  try {
+    let seen = alreadyReadBytes;
+    if (!reachedEnd) {
+      while (seen < MAX_DRAIN_ON_REJECT_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) seen += value.byteLength;
+      }
+    }
+  } catch {
+    // Best-effort bounded drain on rejected WAV stream.
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore already-released lock.
+    }
+  }
+}
 
 export interface ValidateWavOptions {
   contentLength: number | null | undefined;
@@ -294,46 +320,26 @@ export async function validateWavStream(
       }
     }
   } catch (err) {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore already-released lock.
-    }
+    await releaseAndDrainBounded(reader, reachedEnd, totalPeekedBytes);
     throw err;
   }
 
   if (!parsedHeader) {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore already-released lock.
-    }
+    await releaseAndDrainBounded(reader, reachedEnd, totalPeekedBytes);
     throw new SttError('STT_BAD_AUDIO', 'Unable to parse WAV header.', {
       reason: 'container',
     });
   }
 
   if (parsedHeader.dataSize <= 0) {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore already-released lock.
-    }
+    await releaseAndDrainBounded(reader, reachedEnd, totalPeekedBytes);
     throw new SttError('STT_BAD_AUDIO', 'WAV data chunk contains zero audio bytes.', {
       reason: 'container',
     });
   }
 
   if (parsedHeader.dataOffset + parsedHeader.dataSize > contentLength) {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore already-released lock.
-    }
+    await releaseAndDrainBounded(reader, reachedEnd, totalPeekedBytes);
     throw new SttError('STT_BAD_AUDIO', 'WAV data size exceeds Content-Length (lying header).', {
       reason: 'lying_header',
     });
@@ -348,12 +354,7 @@ export async function validateWavStream(
       : MAX_MUSE_DURATION_SEC;
 
   if (durationSec > MAX_MUSE_DURATION_SEC || durationSec > capSec) {
-    await reader.cancel().catch(() => {});
-    try {
-      reader.releaseLock();
-    } catch {
-      // Ignore already-released lock.
-    }
+    await releaseAndDrainBounded(reader, reachedEnd, totalPeekedBytes);
     throw new SttError(
       'STT_TOO_LONG',
       `Audio duration ${durationSec.toFixed(1)}s exceeds allowed cap of ${capSec}s.`

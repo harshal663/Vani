@@ -1,8 +1,9 @@
-// purpose: Medicine card rendering deterministic @vani/templates sentences, SunMoonStrip, and WhatsApp share URLs.
-import { Calendar, Pause, Volume2 } from "lucide-react";
+// purpose: Medicine card rendering deterministic @vani/templates sentences, SunMoonStrip, TTS Play/Replay controls, and WhatsApp share URLs.
+import { Calendar, Pause, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { composePrescriptionSentence, composeTeachbackQuestion } from "@vani/templates";
 import type { DoseSlot, FoodRelation, MedForm, RxItem, RxVersion } from "../types/vani.ts";
 import { TRANSLATIONS, toLangCode, type Language } from "../lib/i18n.ts";
+import type { TtsAudioState } from "../lib/ttsClient.ts";
 import {
   buildWhatsAppShareUrl,
   normalizeSlots,
@@ -84,9 +85,14 @@ export function buildLocalizedWhatsAppShareUrl(
 
 interface MedicineCardProps {
   item: RxItem;
+  itemIndex?: number;
   lang?: Language;
   isSpeaking?: boolean;
-  onSpeak: (item: RxItem) => void;
+  audioState?: TtsAudioState;
+  ttsEnabled?: boolean;
+  speechAvailable?: boolean;
+  onSpeak: (item: RxItem, itemIndex: number) => void;
+  onReplay?: (item: RxItem, itemIndex: number) => void;
 }
 
 export function MedFormIcon({ form }: { form: MedForm }) {
@@ -186,25 +192,38 @@ export function FoodRelationIcon({ food }: { food: FoodRelation }) {
 
 export function MedicineCard({
   item,
+  itemIndex = 0,
   lang = "mr",
   isSpeaking = false,
+  audioState = "idle",
+  ttsEnabled = false,
+  speechAvailable = true,
   onSpeak,
+  onReplay,
 }: MedicineCardProps) {
   const t = TRANSLATIONS[lang].carePlan;
   const sentence = formatMedicineInstruction(item, lang);
+  const effectiveAudioState: TtsAudioState =
+    audioState !== "idle" ? audioState : isSpeaking ? "playing" : "idle";
+  const isPlaying = effectiveAudioState === "playing";
+  const isLoading = effectiveAudioState === "loading";
+  const showUnavailable =
+    effectiveAudioState === "error" || (!ttsEnabled && !speechAvailable);
+  const resolvedItemIdx = item.idx ?? itemIndex;
 
   return (
     <article
-      className={`rx-card${isSpeaking ? " is-speaking" : ""}`}
+      className={`rx-card${isPlaying ? " is-speaking" : ""}`}
       data-testid="medicine-plan-card"
+      data-item-index={resolvedItemIdx}
+      data-audio-state={effectiveAudioState}
       style={{ display: "flex", flexDirection: "column", gap: "16px" }}
     >
       {/* Header */}
       <div
         style={{
           display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
+          flexDirection: "column",
           gap: "12px",
         }}
       >
@@ -241,26 +260,57 @@ export function MedicineCard({
           </div>
         </div>
 
-        <button
-          type="button"
-          className={`btn ${isSpeaking ? "btn-primary" : "btn-ghost-deep"} btn-sm-pill`}
-          onClick={() => onSpeak(item)}
-          aria-pressed={isSpeaking}
-          aria-label={`${item.drug} ${isSpeaking ? t.pauseCardBtn : t.listenCardBtn}`}
-          style={{ flexShrink: 0 }}
+        <div
+          className="audio-controls-row"
+          data-testid={`rx-card-audio-controls-${resolvedItemIdx}`}
+          data-audio-state={effectiveAudioState}
         >
-          {isSpeaking ? (
-            <>
-              <Pause size={20} strokeWidth={2} aria-hidden="true" />
-              <span>{t.pauseCardBtn}</span>
-            </>
-          ) : (
-            <>
-              <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
-              <span>{t.listenCardBtn}</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            className={`btn ${isPlaying ? "btn-primary" : "btn-ghost-deep"} btn-sm-pill`}
+            data-testid={`rx-card-play-${resolvedItemIdx}`}
+            onClick={() => onSpeak(item, resolvedItemIdx)}
+            aria-pressed={isPlaying}
+            aria-busy={isLoading}
+            aria-label={`${item.drug} ${isPlaying ? t.pauseCardBtn : t.listenCardBtn}`}
+            disabled={!ttsEnabled && !speechAvailable}
+          >
+            {isPlaying ? (
+              <>
+                <Pause size={20} strokeWidth={2} aria-hidden="true" />
+                <span>{t.pauseCardBtn}</span>
+              </>
+            ) : (
+              <>
+                <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
+                <span>{isLoading ? t.loadingAudioLabel : t.listenCardBtn}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm-pill"
+            data-testid={`rx-card-replay-${resolvedItemIdx}`}
+            onClick={() => (onReplay ? onReplay(item, resolvedItemIdx) : onSpeak(item, resolvedItemIdx))}
+            aria-label={`${item.drug} ${t.replayCardBtn}`}
+            disabled={!ttsEnabled && !speechAvailable}
+          >
+            <RotateCcw size={18} strokeWidth={2} aria-hidden="true" />
+            <span>{t.replayCardBtn}</span>
+          </button>
+        </div>
+
+        {showUnavailable && (
+          <div
+            role="status"
+            data-testid={`rx-card-audio-unavailable-${resolvedItemIdx}`}
+            className="audio-status-note is-unavailable"
+          >
+            <VolumeX size={16} strokeWidth={2} aria-hidden="true" />
+            <span>{t.audioUnavailableNote}</span>
+          </div>
+        )}
       </div>
 
       {/* Sun / Afternoon / Moon Strip */}

@@ -1,4 +1,4 @@
-// File: /Users/piyush/Vani/apps/doctor/app/dashboard/page.tsx
+// File: /Users/piyush/Vani/frontend/doctor/app/dashboard/page.tsx
 import * as entry from '../../../../app/dashboard/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 

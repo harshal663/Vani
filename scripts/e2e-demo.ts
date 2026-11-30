@@ -29,8 +29,8 @@ import { InMemorySessionRoomNamespace, type InMemoryWebSocket } from '../backend
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
-const SQL_INIT = readFileSync(resolve(REPO_ROOT, 'migrations/0001_init.sql'), 'utf8');
-const SQL_SEED = readFileSync(resolve(REPO_ROOT, 'migrations/0002_seed.sql'), 'utf8');
+const SQL_INIT = readFileSync(resolve(REPO_ROOT, 'backend/migrations/0001_init.sql'), 'utf8');
+const SQL_SEED = readFileSync(resolve(REPO_ROOT, 'backend/migrations/0002_seed.sql'), 'utf8');
 
 class NodeSqliteD1Shim implements D1DatabaseLike {
   readonly sqlite: DatabaseSync;
@@ -640,7 +640,12 @@ async function runScenarioA(wavBlob: Blob, wavBytes: Uint8Array): Promise<{
     // 501 POST /v1/tts
     let ttsStatus = 0;
     try {
-      await patClient.requestTts({ text: latestRx.marathiLines[0]!.marathiText });
+      await patClient.requestTts({
+        kind: 'rx_item',
+        sessionId: session.sessionId,
+        itemIndex: 0,
+        lang: 'mr-IN',
+      });
     } catch (err) {
       assert.ok(err instanceof VaniApiError);
       ttsStatus = err.status;

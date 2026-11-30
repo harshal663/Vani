@@ -10,8 +10,8 @@ import {
   buildWavHeader,
   makeStreamFromBytes,
   type FixtureExpectation,
-} from '../../../../../../tests/fixtures/wav/stream-builder.js';
-import utterancesJson from '../../../../../../tests/fixtures/utterances.json' with { type: 'json' };
+} from '../../../../../../../tests/fixtures/wav/stream-builder.js';
+import utterancesJson from '../../../../../../../tests/fixtures/utterances.json' with { type: 'json' };
 import {
   MAX_MUSE_KEYWORDS,
   META_MUSE_DEFAULT_ENDPOINT,
@@ -27,7 +27,7 @@ import {
 } from '../index.js';
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
-const WAV_FIXTURES_DIR = resolve(CURRENT_DIR, '../../../../../../tests/fixtures/wav');
+const WAV_FIXTURES_DIR = resolve(CURRENT_DIR, '../../../../../../../tests/fixtures/wav');
 const expectedManifest = JSON.parse(
   readFileSync(resolve(WAV_FIXTURES_DIR, 'expected.json'), 'utf8')
 ) as { version: number; fixtures: FixtureExpectation[] };
@@ -543,5 +543,38 @@ describe('Keywords (MU-5), Normalization (MU-10), MockStt utterances & Factory',
       createSttProvider({ STT_PROVIDER: 'meta-muse', META_API_KEY: 'k', STT_LANGUAGES: 'Marathi,English' })
     ).toBeInstanceOf(MetaMuseStt);
     expect(() => createSttProvider({ STT_PROVIDER: 'google' })).toThrow(/Unsupported STT_PROVIDER/);
+  });
+
+  it('scopes keywords per session.lang, preserves Devanagari ZWJ in raw text, and concatenates all turns', async () => {
+    expect(buildKeywords(DRUG_DICTIONARY, 'teachback', { lang: 'en-IN' })).toEqual([]);
+    const enIntakeKw = buildKeywords(DRUG_DICTIONARY, 'intake', { lang: 'en-IN' });
+    expect(enIntakeKw.some((w) => /[\u0900-\u097F]/.test(w))).toBe(false);
+    expect(enIntakeKw.some((w) => /^[a-z]/i.test(w))).toBe(true);
+
+    const zwjSample = 'मला अ\u200Dॅलर्जी आणि पुण्यार्\u200Dया डॉक्टरांची गोळी आहे.';
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          text: 'मला अ\u200Dॅलर्जी',
+          turns: [
+            { startMs: 0, endMs: 900, text: 'मला अ\u200Dॅलर्जी आणि', speaker: '0' },
+            { startMs: 950, endMs: 1900, text: 'पुण्यार्\u200Dया डॉक्टरांची गोळी आहे.', speaker: '0' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    const muse = new MetaMuseStt({ apiKey: 'k', fetchImpl: fakeFetch });
+    const bytes = buildDeterministicWavBytes('valid-16k-mono-pcm16');
+    const out = await muse.transcribe({
+      audio: makeStreamFromBytes(bytes),
+      contentLength: bytes.byteLength,
+      lang: 'mr-IN',
+      bias: ['Marathi'],
+      purpose: 'intake',
+    });
+    expect(out.text).toBe(zwjSample);
+    expect(out.text).toContain('\u200D');
+    expect(out.normalizedText).not.toContain('\u200D');
+    expect(out.turns).toHaveLength(2);
   });
 });

@@ -6,6 +6,13 @@ export {
 } from './ports.js';
 export { PendingTranslate } from './pending-translate.js';
 export {
+  decodeHtmlEntities,
+  GOOGLE_TRANSLATE_DEFAULT_ENDPOINT,
+  GOOGLE_TRANSLATE_DEFAULT_TIMEOUT_MS,
+  GoogleTranslate,
+  type GoogleTranslateConfig,
+} from './google-translate.js';
+export {
   BUILTIN_TRANSLATE_FIXTURES,
   FixtureTranslate,
   MISMATCH_DOSE_SOURCE_MR,

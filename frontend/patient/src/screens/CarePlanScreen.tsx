@@ -1,4 +1,4 @@
-// purpose: Patient care-plan screen displaying locked Rx cards, reviewed template sentences, audio-coming-later badge, and WhatsApp share.
+// purpose: Patient care-plan screen displaying locked Rx cards, reviewed template sentences, real TTS playback/preloading, and WhatsApp share.
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { RxItem, RxVersion, VoiceState } from "../types/vani.ts";
 import { TRANSLATIONS, type Language } from "../lib/i18n.ts";
+import type { TtsAudioState } from "../lib/ttsClient.ts";
 import {
   MedicineCard,
   buildLocalizedWhatsAppShareUrl,
@@ -23,7 +24,12 @@ interface CarePlanScreenProps {
   voiceState: VoiceState;
   activeSpeakingId?: string | null;
   speechAvailable: boolean;
-  onToggleCardSpeak: (item: RxItem) => void;
+  ttsEnabled?: boolean;
+  cardAudioStates?: Record<string, TtsAudioState>;
+  onToggleCardSpeak: (item: RxItem, itemIndex: number) => void;
+  onReplayCard?: (item: RxItem, itemIndex: number) => void;
+  onPlayCardAsync?: (item: RxItem, itemIndex: number) => Promise<boolean>;
+  onPreloadCard?: (item: RxItem, itemIndex: number) => void;
   onSpeakAsync: (text: string) => Promise<boolean>;
   onStopSpeaking: () => void;
   onStartTeachBack: () => void;
@@ -37,7 +43,12 @@ export function CarePlanScreen({
   voiceState,
   activeSpeakingId,
   speechAvailable,
+  ttsEnabled = false,
+  cardAudioStates = {},
   onToggleCardSpeak,
+  onReplayCard,
+  onPlayCardAsync,
+  onPreloadCard,
   onSpeakAsync,
   onStopSpeaking,
   onStartTeachBack,
@@ -48,17 +59,33 @@ export function CarePlanScreen({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const sequenceIdRef = useRef(0);
 
+  const preloadNextCard = (currentArrayIdx: number) => {
+    if (!ttsEnabled || !onPreloadCard) return;
+    const nextItem = rx.items[currentArrayIdx + 1];
+    if (nextItem) {
+      onPreloadCard(nextItem, nextItem.idx ?? currentArrayIdx + 1);
+    }
+  };
+
   const playAllSequentially = async () => {
     const seqId = ++sequenceIdRef.current;
     onStopSpeaking();
 
-    if (!speechAvailable) return;
+    if (!ttsEnabled && !speechAvailable) return;
 
-    for (const item of rx.items) {
+    for (let i = 0; i < rx.items.length; i += 1) {
+      const item = rx.items[i];
       if (sequenceIdRef.current !== seqId) break;
       setSpeakingItemId(item.id);
-      const sentence = formatMedicineInstruction(item, lang);
-      await onSpeakAsync(sentence);
+      const itemIdx = item.idx ?? i;
+
+      if (ttsEnabled && onPlayCardAsync) {
+        preloadNextCard(i);
+        await onPlayCardAsync(item, itemIdx);
+      } else if (speechAvailable) {
+        const sentence = formatMedicineInstruction(item, lang);
+        await onSpeakAsync(sentence);
+      }
     }
 
     if (sequenceIdRef.current === seqId) {
@@ -66,10 +93,22 @@ export function CarePlanScreen({
     }
   };
 
-  const handleToggleSingle = (item: RxItem) => {
+  const handleToggleSingle = (item: RxItem, itemIndex: number, arrayIdx: number) => {
     sequenceIdRef.current += 1;
     setSpeakingItemId(null);
-    onToggleCardSpeak(item);
+    preloadNextCard(arrayIdx);
+    onToggleCardSpeak(item, itemIndex);
+  };
+
+  const handleReplaySingle = (item: RxItem, itemIndex: number, arrayIdx: number) => {
+    sequenceIdRef.current += 1;
+    setSpeakingItemId(null);
+    preloadNextCard(arrayIdx);
+    if (onReplayCard) {
+      onReplayCard(item, itemIndex);
+    } else {
+      onToggleCardSpeak(item, itemIndex);
+    }
   };
 
   const handleStopAll = () => {
@@ -79,20 +118,39 @@ export function CarePlanScreen({
   };
 
   useEffect(() => {
-    playAllSequentially();
+    if (ttsEnabled) {
+      // Respect browser autoplay rules: preload first and second cards without playing <audio> on mount
+      if (onPreloadCard && rx.items.length > 0) {
+        onPreloadCard(rx.items[0], rx.items[0].idx ?? 0);
+        if (rx.items.length > 1) {
+          onPreloadCard(rx.items[1], rx.items[1].idx ?? 1);
+        }
+      }
+      return () => {
+        sequenceIdRef.current += 1;
+        onStopSpeaking();
+      };
+    }
+
+    void playAllSequentially();
     return () => {
       sequenceIdRef.current += 1;
       onStopSpeaking();
     };
-    // Replay when prescription version updates
+    // Replay or preload when prescription version, language, or TTS capability updates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rx.version]);
+  }, [rx.version, lang, ttsEnabled]);
 
+  const anyCardPlaying = rx.items.some((item, idx) => {
+    const key = `rx:${rx.version}:${item.idx ?? idx}:${item.id}`;
+    return cardAudioStates[key] === "playing";
+  });
   const currentSpeakingId = activeSpeakingId || speakingItemId;
   const isSpeaking =
     voiceState === "vani_speaking" ||
     Boolean(activeSpeakingId) ||
-    speakingItemId !== null;
+    speakingItemId !== null ||
+    anyCardPlaying;
   const shareUrl = buildLocalizedWhatsAppShareUrl(rx, sessionToken, lang);
 
   return (
@@ -134,26 +192,28 @@ export function CarePlanScreen({
           </span>
         </div>
 
-        {/* Deferred Cloud TTS notice: always show "audio coming later" badge + reviewed template text */}
-        <div
-          role="status"
-          data-testid="audio-coming-later-badge"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            alignSelf: "flex-start",
-            gap: "8px",
-            padding: "5px 12px",
-            borderRadius: "var(--r-pill)",
-            backgroundColor: "var(--canvas-deep)",
-            border: "1px solid var(--border)",
-            fontSize: "13px",
-            fontWeight: 600,
-            color: "var(--ink)",
-          }}
-        >
-          <span>{t.audioComingLaterBadge}</span>
-        </div>
+        {/* Keep "audio coming later" notice ONLY when backend reports ttsEnabled === false */}
+        {!ttsEnabled && (
+          <div
+            role="status"
+            data-testid="audio-coming-later-badge"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              alignSelf: "flex-start",
+              gap: "8px",
+              padding: "5px 12px",
+              borderRadius: "var(--r-pill)",
+              backgroundColor: "var(--canvas-deep)",
+              border: "1px solid var(--border)",
+              fontSize: "13px",
+              fontWeight: 600,
+              color: "var(--ink)",
+            }}
+          >
+            <span>{t.audioComingLaterBadge}</span>
+          </div>
+        )}
 
         {isSpeaking && (
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -177,15 +237,29 @@ export function CarePlanScreen({
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          {rx.items.map((item) => (
-            <MedicineCard
-              key={item.id}
-              item={item}
-              lang={lang}
-              isSpeaking={currentSpeakingId === item.id}
-              onSpeak={handleToggleSingle}
-            />
-          ))}
+          {rx.items.map((item, idx) => {
+            const itemIdx = item.idx ?? idx;
+            const audioKey = `rx:${rx.version}:${itemIdx}:${item.id}`;
+            const cardAudioState = cardAudioStates[audioKey] ?? "idle";
+            return (
+              <MedicineCard
+                key={item.id}
+                item={item}
+                itemIndex={itemIdx}
+                lang={lang}
+                isSpeaking={
+                  currentSpeakingId === item.id ||
+                  currentSpeakingId === audioKey ||
+                  cardAudioState === "playing"
+                }
+                audioState={cardAudioState}
+                ttsEnabled={ttsEnabled}
+                speechAvailable={speechAvailable}
+                onSpeak={(it, resolvedIdx) => handleToggleSingle(it, resolvedIdx, idx)}
+                onReplay={(it, resolvedIdx) => handleReplaySingle(it, resolvedIdx, idx)}
+              />
+            );
+          })}
         </div>
 
         {/* Utility Row: Family WhatsApp Share & Delete Data */}
@@ -224,8 +298,9 @@ export function CarePlanScreen({
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={playAllSequentially}
-            disabled={!speechAvailable}
+            data-testid="care-plan-listen-all-btn"
+            onClick={() => void playAllSequentially()}
+            disabled={!ttsEnabled && !speechAvailable}
             style={{ padding: "12px 10px" }}
           >
             <Volume2 size={20} strokeWidth={2} aria-hidden="true" />

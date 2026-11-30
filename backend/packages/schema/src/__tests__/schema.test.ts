@@ -43,8 +43,8 @@ describe('@vani/schema contracts', () => {
     expect(HealthResponseSchema.parse(EXAMPLE_RESPONSES.health).ok).toBe(true);
   });
 
-  it('builds OpenAPI 3.1 document with all 18 v2 endpoints', () => {
+  it('builds OpenAPI 3.1 document with all 19 v2 endpoints', () => {
     const doc = buildOpenApiDocument();
-    expect(Object.keys(doc.paths)).toHaveLength(18);
+    expect(Object.keys(doc.paths)).toHaveLength(19);
   });
 });

@@ -219,17 +219,34 @@ export function IntakeScreen({
   }, [speechAvailable]);
 
   useEffect(() => {
+    setSelectedSymptoms(intake.chiefSymptoms);
+    setSelectedDurationIdx(
+      intake.durationLabel
+        ? DURATION_CHIPS.indexOf(
+            intake.durationLabel as (typeof DURATION_CHIPS)[number]
+          ) >= 0
+          ? DURATION_CHIPS.indexOf(
+              intake.durationLabel as (typeof DURATION_CHIPS)[number]
+            )
+          : 0
+        : null
+    );
+  }, [intake.chiefSymptoms, intake.durationLabel, intake.chiefTranscript]);
+
+  useEffect(() => {
     if (stage === "intake_confirm") {
-      if (speechAvailable && funnelDraft?.cleanMr) {
-        onSpeak(funnelDraft.cleanMr);
-      }
-    } else if (speechAvailable) {
+      onStopSpeaking();
+      return () => {
+        onStopSpeaking();
+      };
+    }
+    if (speechAvailable) {
       onSpeak(promptText);
     }
     return () => {
       onStopSpeaking();
     };
-    // Speak whenever the intake sub-step changes
+    // Auto-read question prompts only; NEVER auto-speak confirmation summary on intake_confirm
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
 
@@ -326,7 +343,6 @@ export function IntakeScreen({
             isSubmitting={isConfirmingFunnel}
             durationPresets={durationPresets}
             presetSymptoms={presetSymptoms}
-            onReplay={() => onSpeak(funnelDraft.cleanMr)}
             onRemoveChip={(chipId) =>
               onApplyChipEdit({ op: "remove_chip", chipId })
             }

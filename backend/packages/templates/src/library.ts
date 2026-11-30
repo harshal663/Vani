@@ -61,7 +61,7 @@ export const MARATHI_TEMPLATES: TemplateLibrary = TemplateLibrarySchema.parse({
   lang: 'mr-IN',
   version: TEMPLATE_VERSION,
   reviewStatus: 'NEEDS_NATIVE_REVIEW',
-  consentText: 'मी संमती देतो/देते की माझा आवाज फक्त मजकूर तयार करण्यासाठी वापरला जाईल.',
+  consentText: 'नमस्कार, तुमचा त्रास आणि औषधांची माहिती डॉक्टर आणि तुम्हाला समजण्यासाठी तुमचा आवाज फक्त आत्तापुरता वापरला जाईल, आवाज कुठेही साठवला जाणार नाही.',
   followupQuestions: [
     {
       id: 'q_duration',
@@ -126,7 +126,7 @@ export const HINDI_TEMPLATES: TemplateLibrary = TemplateLibrarySchema.parse({
   lang: 'hi-IN',
   version: TEMPLATE_VERSION_HI,
   reviewStatus: 'NEEDS_NATIVE_REVIEW',
-  consentText: 'मैं सहमति देता/देती हूँ कि मेरी आवाज़ केवल पाठ तैयार करने के लिए उपयोग की जाएगी।',
+  consentText: 'नमस्कार, आपकी तकलीफ और दवाइयों की जानकारी डॉक्टर और आपको समझाने के लिए आपकी आवाज़ केवल अभी के लिए इस्तेमाल की जाएगी, आवाज़ कहीं सेव नहीं की जाएगी।',
   followupQuestions: [
     {
       id: 'q_duration',
@@ -191,7 +191,7 @@ export const ENGLISH_TEMPLATES: TemplateLibrary = TemplateLibrarySchema.parse({
   lang: 'en-IN',
   version: TEMPLATE_VERSION_EN,
   reviewStatus: 'NEEDS_NATIVE_REVIEW',
-  consentText: 'I consent that my voice will only be used to prepare text for this consultation.',
+  consentText: 'Hello, your voice is used only right now so the doctor and you can understand your symptoms and medicines, and no audio is stored.',
   followupQuestions: [
     {
       id: 'q_duration',

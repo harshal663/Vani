@@ -1,5 +1,5 @@
 
-> @vani/patient@1.0.0 build /Users/piyush/Vani/apps/patient
+> @vani/patient@1.0.0 build /Users/piyush/Vani/frontend/patient
 > next build
 
  ⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
@@ -7,12 +7,12 @@
  To silence this warning, set `outputFileTracingRoot` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
    See https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats for more information.
  Detected additional lockfiles: 
-   * /Users/piyush/Vani/apps/patient/package-lock.json
+   * /Users/piyush/Vani/frontend/patient/package-lock.json
 
    ▲ Next.js 15.5.29
 
    Creating an optimized production build ...
- ✓ Compiled successfully in 3.6s
+ ✓ Compiled successfully in 1091ms
    Linting and checking validity of types ...
    Collecting page data ...
    Generating static pages (0/4) ...
@@ -24,9 +24,9 @@
    Collecting build traces ...
 
 Route (app)                                 Size  First Load JS
-┌ ○ /                                      124 B         176 kB
+┌ ○ /                                      122 B         180 kB
 ├ ○ /_not-found                            992 B         104 kB
-└ ƒ /s/[token]                             124 B         176 kB
+└ ƒ /s/[token]                             122 B         180 kB
 + First Load JS shared by all             103 kB
   ├ chunks/883-d05406fa43b23aac.js       47.1 kB
   ├ chunks/ca1d69b2-9e6724673fd50096.js  54.2 kB

@@ -2,7 +2,9 @@
 
 export const TARGET_WAV_SAMPLE_RATE = 16000;
 export const DEFAULT_MAX_CAPTURE_MS = 60000;
-export const DEFAULT_SILENCE_STOP_MS = 2000;
+export const DEFAULT_SILENCE_STOP_MS = 3000;
+export const DEFAULT_MIN_SPEECH_MS = 1000;
+export const DEFAULT_NOISE_CALIBRATION_MS = 300;
 export const DEFAULT_SILENCE_THRESHOLD_RMS = 0.015;
 
 export class PermissionDeniedAudioError extends Error {
@@ -88,6 +90,8 @@ export interface TrimSilenceOptions {
 export interface WavCaptureOptions {
   maxDurationMs?: number;
   silenceDurationMs?: number;
+  minSpeechMs?: number;
+  noiseCalibrationMs?: number;
   silenceThresholdRms?: number;
   autoStopInitialSilence?: boolean;
   trimLeadingSilence?: boolean;
@@ -200,7 +204,7 @@ export function trimSilence(
 
   const threshold = options.threshold ?? 0.01;
   const windowMs = options.windowMs ?? 20;
-  const padMs = options.padMs ?? 80;
+  const padMs = options.padMs ?? 200;
 
   const windowSamples = Math.max(1, Math.round((sampleRate * windowMs) / 1000));
   const frameCount = Math.ceil(samples.length / windowSamples);
@@ -419,9 +423,9 @@ export async function startWavCapture(options: WavCaptureOptions = {}): Promise<
     stream = await mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
       },
     });
   } catch (error) {
@@ -442,12 +446,14 @@ export async function startWavCapture(options: WavCaptureOptions = {}): Promise<
   const sourceRate = audioCtx.sampleRate ?? 48000;
   const maxDurationMs = options.maxDurationMs ?? DEFAULT_MAX_CAPTURE_MS;
   const silenceDurationMs = options.silenceDurationMs ?? DEFAULT_SILENCE_STOP_MS;
-  const silenceThresholdRms = options.silenceThresholdRms ?? DEFAULT_SILENCE_THRESHOLD_RMS;
+  const minSpeechMs = options.minSpeechMs ?? DEFAULT_MIN_SPEECH_MS;
+  const noiseCalibrationMs = options.noiseCalibrationMs ?? DEFAULT_NOISE_CALIBRATION_MS;
+  const baseSilenceThresholdRms = options.silenceThresholdRms ?? DEFAULT_SILENCE_THRESHOLD_RMS;
   const autoStopInitialSilence = options.autoStopInitialSilence ?? false;
   const trimLeading = options.trimLeadingSilence ?? true;
   const trimTrailing = options.trimTrailingSilence ?? true;
   const trimThreshold = options.trimThreshold ?? 0.01;
-  const trimPadMs = options.trimPadMs ?? 80;
+  const trimPadMs = options.trimPadMs ?? 200;
 
   const source = audioCtx.createMediaStreamSource(stream);
   const processor = audioCtx.createScriptProcessor(4096, 1, 1);
@@ -460,7 +466,12 @@ export async function startWavCapture(options: WavCaptureOptions = {}): Promise<
   const chunks: Float32Array[] = [];
   let totalSamples = 0;
   let hasHeardSpeech = false;
+  let heardSpeechMs = 0;
   let trailingSilenceMs = 0;
+  let calibratedMs = 0;
+  let noiseFloorSum = 0;
+  let noiseFloorCount = 0;
+  let effectiveSilenceThreshold = baseSilenceThresholdRms;
   let finalized = false;
   let maxTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -563,14 +574,25 @@ export async function startWavCapture(options: WavCaptureOptions = {}): Promise<
     options.onLevel?.(rms);
 
     const chunkMs = (copy.length / sourceRate) * 1000;
-    if (rms >= silenceThresholdRms) {
+    if (calibratedMs < noiseCalibrationMs) {
+      calibratedMs += chunkMs;
+      if (rms < 0.08) {
+        noiseFloorSum += rms;
+        noiseFloorCount += 1;
+        const avgNoise = noiseFloorSum / noiseFloorCount;
+        effectiveSilenceThreshold = Math.min(0.15, Math.max(baseSilenceThresholdRms, avgNoise * 2.5));
+      }
+    }
+
+    if (rms >= effectiveSilenceThreshold) {
       hasHeardSpeech = true;
+      heardSpeechMs += chunkMs;
       trailingSilenceMs = 0;
-    } else if (hasHeardSpeech || autoStopInitialSilence) {
+    } else if ((hasHeardSpeech && heardSpeechMs >= minSpeechMs) || autoStopInitialSilence) {
       trailingSilenceMs += chunkMs;
     }
 
-    if ((hasHeardSpeech || autoStopInitialSilence) && trailingSilenceMs >= silenceDurationMs) {
+    if (((hasHeardSpeech && heardSpeechMs >= minSpeechMs) || autoStopInitialSilence) && trailingSilenceMs >= silenceDurationMs) {
       void finalize('silence');
       return;
     }

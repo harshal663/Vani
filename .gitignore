@@ -18,12 +18,21 @@ node_modules/
 /out/
 /build/
 /dist/
-apps/*/.next/
-apps/*/.open-next/
-apps/*/out/
-apps/*/build/
-apps/*/dist/
-packages/*/dist/
+frontend/*/.next/
+frontend/*/.open-next/
+frontend/*/out/
+frontend/*/build/
+frontend/*/dist/
+backend/packages/*/dist/
+**/.turbo/
+
+# live tests, gcloud, secrets, generated audio
+.live-budget.json
+tests/live/samples/
+.debug-captures/
+test-results/
+playwright-report/
+frontend/patient/public/tts/
 
 # misc
 .DS_Store
@@ -41,10 +50,11 @@ yarn-error.log*
 .env*
 !.env.example
 .dev.vars
+.dev.vars.*
 .venv/
 Vani/
 
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-apps/*/next-env.d.ts
+frontend/*/next-env.d.ts

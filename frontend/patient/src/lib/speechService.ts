@@ -109,11 +109,31 @@ const LANG_TO_BCP47: Record<Language, LangCode> = {
 
 const DISCLOSED_PROVIDERS = ["Meta Muse STT", "Google Cloud Translation"];
 
+export interface DebugAudioCapture {
+  durationSec: number;
+  sampleRate: number;
+  byteLength: number;
+  rms: number;
+  peak: number;
+  clippedSamples: number;
+  stopReason: string;
+  blob: Blob;
+  capturedAt: number;
+}
+
+export interface HealthCapabilities {
+  ttsEnabled: boolean;
+  sttProvider?: string;
+  refineProvider?: string;
+  translateProvider?: string;
+}
+
 export interface SpeechCallbacks {
   onStart?: () => void;
   onInterim?: (text: string) => void;
   onLevel?: (level: number) => void;
   onResult: (finalText: string) => void;
+  onCaptureStats?: (stats: DebugAudioCapture) => void;
   onCancel?: () => void;
   onError: (reason: "unavailable" | "permission_denied" | "timeout" | "network") => void;
 }
@@ -157,7 +177,7 @@ declare global {
 }
 
 const MAX_LISTEN_MS = 60_000;
-const SILENCE_AUTO_STOP_MS = 2_500;
+const SILENCE_AUTO_STOP_MS = 3_000;
 const INITIAL_NO_SPEECH_MS = 8_000;
 const CARE_PLAN_CACHE_PREFIX = "vani_care_plan:";
 const SESSION_POLL_INTERVAL_MS = 5_000;
@@ -314,6 +334,59 @@ export function clearOfflineCarePlan(sessionId: string): void {
   }
 }
 
+export function computePcmWavStats(wavBytes: Uint8Array): {
+  rms: number;
+  peak: number;
+  clippedSamples: number;
+} {
+  if (wavBytes.byteLength < 46) {
+    return { rms: 0, peak: 0, clippedSamples: 0 };
+  }
+  const view = new DataView(
+    wavBytes.buffer,
+    wavBytes.byteOffset,
+    wavBytes.byteLength
+  );
+  // Find 'data' subchunk starting after 12-byte RIFF/WAVE header
+  let offset = 12;
+  let dataOffset = 44;
+  let dataSize = Math.max(0, wavBytes.byteLength - 44);
+  while (offset + 8 <= wavBytes.byteLength) {
+    const id =
+      String.fromCharCode(wavBytes[offset] ?? 0) +
+      String.fromCharCode(wavBytes[offset + 1] ?? 0) +
+      String.fromCharCode(wavBytes[offset + 2] ?? 0) +
+      String.fromCharCode(wavBytes[offset + 3] ?? 0);
+    const size = view.getUint32(offset + 4, true);
+    if (id === "data") {
+      dataOffset = offset + 8;
+      dataSize = Math.min(size, wavBytes.byteLength - dataOffset);
+      break;
+    }
+    offset += 8 + size + (size % 2);
+  }
+  const sampleCount = Math.floor(dataSize / 2);
+  if (sampleCount <= 0) {
+    return { rms: 0, peak: 0, clippedSamples: 0 };
+  }
+  let sumSq = 0;
+  let peak = 0;
+  let clippedSamples = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const raw = view.getInt16(dataOffset + i * 2, true);
+    const norm = raw / 32768;
+    const abs = Math.abs(norm);
+    if (abs > peak) peak = abs;
+    if (raw >= 32767 || raw <= -32767) clippedSamples += 1;
+    sumSq += norm * norm;
+  }
+  return {
+    rms: Number(Math.sqrt(sumSq / sampleCount).toFixed(5)),
+    peak: Number(peak.toFixed(5)),
+    clippedSamples,
+  };
+}
+
 function createPatientWebSocketFactory(): ((url: string) => WebSocketLike) | undefined {
   if (typeof globalThis.WebSocket !== "function") {
     return undefined;
@@ -392,6 +465,7 @@ export class SpeechService {
   private simulateOutage = false;
   private workerBaseUrl = "";
   private liveSync = false;
+  private ttsEnabled = false;
   private sessionId = "vn_demo_8421";
   private patientToken = "";
   private sttPurpose: SttPurpose = "intake";
@@ -487,6 +561,38 @@ export class SpeechService {
     return this.liveSync;
   }
 
+  getApiBaseUrl(): string {
+    return this.workerBaseUrl;
+  }
+
+  getPatientToken(): string {
+    return this.patientToken;
+  }
+
+  isTtsEnabled(): boolean {
+    return this.ttsEnabled;
+  }
+
+  async fetchHealthCapabilities(): Promise<HealthCapabilities> {
+    if (!this.workerBaseUrl) {
+      this.ttsEnabled = false;
+      return { ttsEnabled: false };
+    }
+    try {
+      const health = await this.apiClient.health();
+      this.ttsEnabled = Boolean(health.ttsEnabled);
+      return {
+        ttsEnabled: this.ttsEnabled,
+        sttProvider: health.sttProvider,
+        refineProvider: health.refineProvider,
+        translateProvider: health.translateProvider,
+      };
+    } catch {
+      this.ttsEnabled = false;
+      return { ttsEnabled: false };
+    }
+  }
+
   private isApiSyncActive(): boolean {
     return this.liveSync || this.mode === "worker";
   }
@@ -551,7 +657,11 @@ export class SpeechService {
         const voices = synth.getVoices();
         const matchingVoice =
           voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(activeLang));
+          voices.find((v) => v.lang.toLowerCase().startsWith(activeLang)) ||
+          (activeLang === "mr"
+            ? voices.find((v) => v.lang.toLowerCase() === "hi-in") ||
+              voices.find((v) => v.lang.toLowerCase().startsWith("hi"))
+            : undefined);
         if (matchingVoice) {
           utter.voice = matchingVoice;
         }
@@ -826,6 +936,21 @@ export class SpeechService {
             callbacks.onError("timeout");
             return;
           }
+          if (callbacks.onCaptureStats) {
+            const wavBytes = new Uint8Array(await result.blob.arrayBuffer());
+            const stats = computePcmWavStats(wavBytes);
+            callbacks.onCaptureStats({
+              durationSec: result.durationSec,
+              sampleRate: result.sampleRate,
+              byteLength: wavBytes.byteLength,
+              rms: stats.rms,
+              peak: stats.peak,
+              clippedSamples: stats.clippedSamples,
+              stopReason: result.stopReason,
+              blob: result.blob,
+              capturedAt: Date.now(),
+            });
+          }
           try {
             const transcript = await this.sendWorkerStt(result.blob);
             if (transcript) {
@@ -985,11 +1110,13 @@ export class SpeechService {
       wavBlob = await encodeWav16k(audioBlob);
     }
 
-    const res = await this.apiClient.streamStt(targetSessionId, wavBlob, {
+    const wavBytes = new Uint8Array(await wavBlob.arrayBuffer());
+    const res = await this.apiClient.streamStt(targetSessionId, wavBytes, {
       purpose,
       ...(qid ? { qid } : {}),
     });
-    return (res.normalizedText ?? res.text).trim();
+    // Preserve raw `res.text` (keeping Devanagari U+200D ZWJ intact for display & audit)
+    return (res.text || res.normalizedText || "").trim();
   }
 
   async refineIntake(

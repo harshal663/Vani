@@ -150,9 +150,10 @@ function matchDrugsFromEntries(
       .filter((t) => t.length >= 2);
 
     const matched = terms.some((term) => {
+      const isShortLatin = term.length <= 3 && /^[A-Za-z0-9]+$/.test(term);
       const pattern = new RegExp(
         `(?<![\\p{L}\\p{M}\\p{N}])${escapeRegExp(term)}(?:चा|ची|चे|च्या|ला|ने|नी|मुळे|पासून)?(?![\\p{L}\\p{M}\\p{N}])`,
-        'iu'
+        isShortLatin ? 'u' : 'iu'
       );
       return pattern.test(normalizedText);
     });

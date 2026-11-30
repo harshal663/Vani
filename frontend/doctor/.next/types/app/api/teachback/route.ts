@@ -1,4 +1,4 @@
-// File: /Users/piyush/Vani/apps/doctor/app/api/teachback/route.ts
+// File: /Users/piyush/Vani/frontend/doctor/app/api/teachback/route.ts
 import * as entry from '../../../../../app/api/teachback/route.js'
 import type { NextRequest } from 'next/server.js'
 

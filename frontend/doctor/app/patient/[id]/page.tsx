@@ -1,7 +1,8 @@
 // purpose: Patient consultation page with Wispr/manual TextAreaSource dictation, @vani/parser, live WS brief/teach-back, and Safety Lock.
 // data-testid hooks:
 //   patient-confirming-indicator, brief-delivery-badge, urgent-flags-callout,
-//   translation-pending-badge, translation-mismatch-warning, show-original-button,
+//   translation-pending-badge, translation-ready-badge, translation-mismatch-warning,
+//   translation-unavailable-warning, show-original-button,
 //   original-transcript-panel, doctor-teachback-panel, doctor-teachback-item-<rxId>,
 //   doctor-teachback-needs-human, voice-lock-prohibited-alert, dictation-textarea,
 //   spoken-edit-diff-chip, spoken-edit-undo-btn, rx-card, validation-red-flag,
@@ -47,8 +48,10 @@ import type {
   TeachbackSummary,
 } from '@/lib/sessionBridge';
 import {
+  applyTranslationReadyToBrief,
   createDoctorApiClient,
   deriveTeachbackSummaryFromWorkerResults,
+  fetchDoctorHealthProviders,
   getConfiguredApiBase,
   getIntakeOriginal,
   getLockedRxSummary,
@@ -59,9 +62,12 @@ import {
   lockSessionPrescription,
   mapClinicalBriefToIntakePayload,
   mapTeachbackResultsToRecords,
+  mergeFresherClinicalBrief,
+  resolveBriefTranslationView,
   saveDoctorDraft,
   saveLockedRxSummary,
   syncOrCreateBackendSession,
+  type DoctorHealthProviders,
   type StoredLockedRxSummary,
   type SyncedBackendSession,
 } from '@/lib/backendTransport';
@@ -80,7 +86,11 @@ import {
   type ParsedCard,
 } from '@/lib/dictationSource';
 import { PatientAvatar } from '@/components/PatientAvatar';
-import { FollowUpBadge, StatusBadge } from '@/components/StatusBadge';
+import {
+  FollowUpBadge,
+  StatusBadge,
+  TranslationStatusBadge,
+} from '@/components/StatusBadge';
 import { PatientNotFound } from '@/components/PatientNotFound';
 import { PrintableRx } from '@/components/PrintableRx';
 import {
@@ -362,10 +372,13 @@ export default function PatientConsultationPage() {
     prescriptionsByPatient,
     teachbackStatusById,
     intakeStatusById,
+    clinicalBriefById,
     isHydrated,
     completeConsultation,
     updatePatientStatus,
     updateIntakeStatus,
+    updateClinicalBrief,
+    applyIntakeTranslationReady,
     showToast,
   } = useQueue();
 
@@ -375,12 +388,39 @@ export default function PatientConsultationPage() {
     null
   );
   const [clinicalBrief, setClinicalBrief] = useState<ClinicalBrief | null>(null);
+  const queueClinicalBrief =
+    (params.id ? clinicalBriefById[params.id] : undefined) ??
+    (backendSession?.sessionId
+      ? clinicalBriefById[backendSession.sessionId]
+      : undefined);
+  const queueClinicalBriefRef = useRef<ClinicalBrief | null>(null);
+  useEffect(() => {
+    queueClinicalBriefRef.current = queueClinicalBrief ?? null;
+  }, [queueClinicalBrief]);
+
+  const activeClinicalBrief = useMemo(
+    () => mergeFresherClinicalBrief(clinicalBrief, queueClinicalBrief),
+    [clinicalBrief, queueClinicalBrief]
+  );
+
+  const translationView = useMemo(
+    () =>
+      activeClinicalBrief
+        ? resolveBriefTranslationView(activeClinicalBrief)
+        : null,
+    [activeClinicalBrief]
+  );
+
+  useEffect(() => {
+    if (!queueClinicalBrief) return;
+    setClinicalBrief((prev) => mergeFresherClinicalBrief(prev, queueClinicalBrief));
+  }, [queueClinicalBrief]);
 
   const patient = useMemo(() => {
     if (queuePatient) return queuePatient;
     const snap = backendSession?.snapshot;
     if (!snap) return undefined;
-    const activeBrief = clinicalBrief ?? snap.brief;
+    const activeBrief = activeClinicalBrief ?? snap.brief;
     return {
       id: snap.sessionId,
       queueNumber: snap.sessionId.slice(-2).toUpperCase(),
@@ -428,7 +468,7 @@ export default function PatientConsultationPage() {
         ],
       },
     };
-  }, [queuePatient, backendSession, clinicalBrief]);
+  }, [queuePatient, backendSession, activeClinicalBrief]);
 
   const [rxItems, setRxItems] = useState<MedicationItem[]>(() => {
     if (!params.id) return [];
@@ -473,6 +513,10 @@ export default function PatientConsultationPage() {
     useState<IntakeOriginalResponse | null>(null);
   const [isLoadingOriginal, setIsLoadingOriginal] = useState(false);
   const [originalError, setOriginalError] = useState<string | null>(null);
+  const [providerHealth, setProviderHealth] = useState<DoctorHealthProviders | null>(null);
+  const [isResolvingSession, setIsResolvingSession] = useState<boolean>(() =>
+    isBackendEnabled()
+  );
   const [lockedRxSummary, setLockedRxSummary] = useState<StoredLockedRxSummary | null>(
     () => (params.id ? getLockedRxSummary(params.id) : null)
   );
@@ -486,12 +530,25 @@ export default function PatientConsultationPage() {
   const lockIdempotencyKeyRef = useRef<string | null>(null);
   const dictationRawRef = useRef<string>(dictationText.trim());
 
-  const briefRev = clinicalBrief?.rev;
+  const briefRev = activeClinicalBrief?.rev;
   useEffect(() => {
     setShowOriginal(false);
     setOriginalTranscript(null);
     setOriginalError(null);
   }, [briefRev]);
+
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_SHOW_PROVIDER_BANNER !== 'true') return;
+    let cancelled = false;
+    void fetchDoctorHealthProviders().then((info) => {
+      if (!cancelled && info) {
+        setProviderHealth(info);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     parsedCardsRef.current = parsedCards;
@@ -743,7 +800,7 @@ export default function PatientConsultationPage() {
     setShowOriginal(nextOpen);
     if (!nextOpen) return;
 
-    const sessionId = backendSession?.sessionId ?? clinicalBrief?.sessionId;
+    const sessionId = backendSession?.sessionId ?? activeClinicalBrief?.sessionId;
     if (!sessionId || originalTranscript || isLoadingOriginal) return;
 
     setIsLoadingOriginal(true);
@@ -764,7 +821,7 @@ export default function PatientConsultationPage() {
   }, [
     showOriginal,
     backendSession?.sessionId,
-    clinicalBrief?.sessionId,
+    activeClinicalBrief?.sessionId,
     originalTranscript,
     isLoadingOriginal,
   ]);
@@ -1045,67 +1102,78 @@ export default function PatientConsultationPage() {
 
   // Sync or create Worker session when backend mode is active
   useEffect(() => {
-    if (!params.id || !isBackendEnabled()) return;
+    if (!params.id || !isBackendEnabled()) {
+      setIsResolvingSession(false);
+      return;
+    }
     let cancelled = false;
+    setIsResolvingSession(true);
 
-    const label = queuePatient?.name || `Patient ${params.id}`;
-    void syncOrCreateBackendSession(params.id, label).then((synced) => {
-      if (cancelled || !synced) return;
-      setBackendSession(synced);
+    const label = queuePatient?.name || `Anonymous Patient`;
+    void syncOrCreateBackendSession(params.id, label)
+      .then((synced) => {
+        if (cancelled || !synced) return;
+        setBackendSession(synced);
 
-      if (synced.snapshot) {
-        const snap = synced.snapshot;
-        setClinicalBrief(snap.brief ?? null);
-        if (snap.intakeState) {
-          const statusInfo: IntakeStatusInfo = {
-            state: snap.intakeState,
-            rev: snap.intakeRev ?? 0,
-            retries: 0,
-          };
-          setLiveIntakeStatus(statusInfo);
-          updateIntakeStatus(snap.sessionId, statusInfo);
-        } else if (snap.brief?.state) {
-          const statusInfo: IntakeStatusInfo = {
-            state: snap.brief.state,
-            rev: snap.brief.rev ?? 1,
-            retries: snap.brief.retries ?? 0,
-          };
-          setLiveIntakeStatus(statusInfo);
-          updateIntakeStatus(snap.sessionId, statusInfo);
-        }
-        if (snap.latestRx) {
-          const summary400 =
-            snap.latestRx.summary400 || buildRxSummary(snap.latestRx.items).summary400;
-          const stored: StoredLockedRxSummary = {
-            sessionId: snap.sessionId,
-            version: snap.latestRx.version,
-            lockedAt: snap.latestRx.lockedAt,
-            summary400,
-            summarySource: snap.latestRx.summarySource ?? 'deterministic',
-            dictationRaw: snap.latestRx.dictationRaw,
-          };
-          saveLockedRxSummary([params.id, snap.sessionId], stored);
-          setLockedRxSummary(stored);
-        }
-        setWorkerTeachbackResults(snap.teachbackResults);
-        setMobileSync({
-          intake: mapClinicalBriefToIntakePayload(snap.brief),
-          teachback: mapTeachbackResultsToRecords(snap.teachbackResults),
-          teachbackSummary:
-            snap.teachbackResults.length > 0
-              ? deriveTeachbackSummaryFromWorkerResults(snap.teachbackResults)
+        if (synced.snapshot) {
+          const snap = synced.snapshot;
+          setClinicalBrief(snap.brief ?? null);
+          updateClinicalBrief(snap.sessionId, snap.brief ?? null);
+          if (snap.intakeState) {
+            const statusInfo: IntakeStatusInfo = {
+              state: snap.intakeState,
+              rev: snap.intakeRev ?? 0,
+              retries: 0,
+            };
+            setLiveIntakeStatus(statusInfo);
+            updateIntakeStatus(snap.sessionId, statusInfo);
+          } else if (snap.brief?.state) {
+            const statusInfo: IntakeStatusInfo = {
+              state: snap.brief.state,
+              rev: snap.brief.rev ?? 1,
+              retries: snap.brief.retries ?? 0,
+            };
+            setLiveIntakeStatus(statusInfo);
+            updateIntakeStatus(snap.sessionId, statusInfo);
+          }
+          if (snap.latestRx) {
+            const summary400 =
+              snap.latestRx.summary400 || buildRxSummary(snap.latestRx.items).summary400;
+            const stored: StoredLockedRxSummary = {
+              sessionId: snap.sessionId,
+              version: snap.latestRx.version,
+              lockedAt: snap.latestRx.lockedAt,
+              summary400,
+              summarySource: snap.latestRx.summarySource ?? 'deterministic',
+              dictationRaw: snap.latestRx.dictationRaw,
+            };
+            saveLockedRxSummary([params.id, snap.sessionId], stored);
+            setLockedRxSummary(stored);
+          }
+          setWorkerTeachbackResults(snap.teachbackResults);
+          setMobileSync({
+            intake: mapClinicalBriefToIntakePayload(snap.brief),
+            teachback: mapTeachbackResultsToRecords(snap.teachbackResults),
+            teachbackSummary:
+              snap.teachbackResults.length > 0
+                ? deriveTeachbackSummaryFromWorkerResults(snap.teachbackResults)
+                : null,
+            consentAt: snap.consentAt
+              ? new Date(snap.consentAt * 1000).toISOString()
               : null,
-          consentAt: snap.consentAt
-            ? new Date(snap.consentAt * 1000).toISOString()
-            : null,
-        });
-      }
-    });
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsResolvingSession(false);
+        }
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [params.id, queuePatient?.name, updateIntakeStatus]);
+  }, [params.id, queuePatient?.name, updateClinicalBrief, updateIntakeStatus]);
 
   const wsClient = useMemo(
     () =>
@@ -1122,6 +1190,7 @@ export default function PatientConsultationPage() {
         updateIntakeStatus(evt.sessionId, evt.payload);
       } else if (evt.event === 'intake.brief') {
         setClinicalBrief(evt.payload);
+        updateClinicalBrief(evt.sessionId, evt.payload);
         const nextStatus: IntakeStatusInfo = {
           state: evt.payload.state ?? 'delivered',
           rev: evt.payload.rev ?? 1,
@@ -1138,19 +1207,11 @@ export default function PatientConsultationPage() {
         }));
         showToast('Live patient intake brief received.');
       } else if (evt.event === 'intake.translation_ready') {
-        setClinicalBrief((prev) =>
-          prev
-            ? {
-                ...prev,
-                briefEn: evt.payload.briefEn,
-                translateStatus: evt.payload.translateStatus,
-                translateProvider: evt.payload.translateProvider,
-                translated:
-                  evt.payload.translateStatus === 'ready' &&
-                  Boolean(evt.payload.briefEn),
-              }
-            : prev
-        );
+        setClinicalBrief((prev) => {
+          const base = prev ?? queueClinicalBriefRef.current ?? null;
+          return base ? applyTranslationReadyToBrief(base, evt.payload) : base;
+        });
+        applyIntakeTranslationReady(evt.sessionId, evt.payload);
       } else if (evt.event === 'rx.locked') {
         const locked = evt.payload;
         const summary400 =
@@ -1189,6 +1250,7 @@ export default function PatientConsultationPage() {
       } else if (evt.event === 'session.state') {
         const snap = evt.payload;
         setClinicalBrief(snap.brief ?? null);
+        updateClinicalBrief(snap.sessionId, snap.brief ?? null);
         if (snap.intakeState) {
           const statusInfo: IntakeStatusInfo = {
             state: snap.intakeState,
@@ -1237,7 +1299,13 @@ export default function PatientConsultationPage() {
         updateIntakeStatus(evt.sessionId, null);
       }
     },
-    [params.id, showToast, updateIntakeStatus]
+    [
+      applyIntakeTranslationReady,
+      params.id,
+      showToast,
+      updateClinicalBrief,
+      updateIntakeStatus,
+    ]
   );
 
   useSessionSocket(backendSession?.sessionId ?? null, 'doctor', {
@@ -1439,6 +1507,15 @@ export default function PatientConsultationPage() {
   };
 
   if (!patient) {
+    if (!isHydrated || isResolvingSession) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[var(--canvas)] px-6 text-[var(--ink)]">
+          <div className="rounded-[16px] border border-[var(--border-soft)] bg-[var(--white)] px-6 py-5 text-[14px] font-medium">
+            Loading live patient session…
+          </div>
+        </div>
+      );
+    }
     return <PatientNotFound />;
   }
 
@@ -1471,24 +1548,24 @@ export default function PatientConsultationPage() {
       intakeStatus?.message &&
         intakeStatus.message.toLowerCase().includes('confirming')
     );
-  const urgentFlags = clinicalBrief?.urgentFlags ?? [];
+  const urgentFlags = activeClinicalBrief?.urgentFlags ?? [];
   const briefBadge =
-    clinicalBrief?.badge ??
-    (clinicalBrief?.state === 'confirmed'
+    activeClinicalBrief?.badge ??
+    (activeClinicalBrief?.state === 'confirmed'
       ? 'confirmed'
-      : clinicalBrief?.state === 'edited'
+      : activeClinicalBrief?.state === 'edited'
         ? 'edited'
-        : clinicalBrief?.state === 'timed_out'
+        : activeClinicalBrief?.state === 'timed_out'
           ? 'unconfirmed'
           : null);
-  const briefChips = clinicalBrief?.chips ?? [];
+  const briefChips = activeClinicalBrief?.chips ?? [];
   const hasOriginalSession = Boolean(
-    backendSession?.sessionId || clinicalBrief?.sessionId
+    backendSession?.sessionId || activeClinicalBrief?.sessionId
   );
 
   const hasMobileFeedback =
     isPatientConfirming ||
-    Boolean(clinicalBrief) ||
+    Boolean(activeClinicalBrief) ||
     Boolean(mobileIntake) ||
     mobileTeachback.length > 0 ||
     needsTeachbackFollowUp ||
@@ -1525,6 +1602,28 @@ export default function PatientConsultationPage() {
               Queue #{patient.queueNumber} · {patient.appointmentDisplay}
             </span>
           </div>
+          {process.env.NEXT_PUBLIC_SHOW_PROVIDER_BANNER === 'true' && (
+            <div
+              data-testid="provider-banner"
+              className="font-data flex flex-wrap items-center gap-2 rounded-[6px] border border-dashed border-[var(--border-strong)] bg-[var(--canvas-deep)] px-2.5 py-1 text-[11px] text-[var(--ink)]"
+            >
+              <span>STT: {providerHealth?.sttProvider ?? 'local'}</span>
+              <span>
+                Refine:{' '}
+                {activeClinicalBrief?.cleanSource ??
+                  providerHealth?.refineProvider ??
+                  'rules'}
+              </span>
+              <span>
+                Translate:{' '}
+                {translationView?.status ??
+                  providerHealth?.translateProvider ??
+                  'pending'}
+              </span>
+              <span>TTS: {providerHealth?.ttsEnabled ? 'enabled' : 'off'}</span>
+              {briefBadge && <span>Badge: {briefBadge}</span>}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-data hidden text-[13px] text-[var(--text-muted)] md:inline">
@@ -1567,7 +1666,9 @@ export default function PatientConsultationPage() {
                   <div className="min-w-0">
                     <h1 className="heading-h3 truncate">{patient.name}</h1>
                     <p className="mt-0.5 text-[14px] font-medium text-[var(--ink)]">
-                      {patient.age} yrs · {patient.gender} · {patient.location}
+                      {patient.age > 0
+                        ? `${patient.age} yrs · ${patient.gender} · ${patient.location}`
+                        : `Anonymous · ${patient.location}`}
                     </p>
                   </div>
                 </div>
@@ -1752,7 +1853,7 @@ export default function PatientConsultationPage() {
                     </div>
                   )}
 
-                  {clinicalBrief ? (
+                  {activeClinicalBrief && translationView ? (
                     <div className="space-y-2.5 text-[13px] text-[var(--ink)]">
                       {urgentFlags.length > 0 && (
                         <div
@@ -1790,61 +1891,110 @@ export default function PatientConsultationPage() {
                         </div>
                       )}
 
-                      <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/50 px-3 py-2.5">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="overline-label text-[10px] text-[var(--ink)]">
-                            Patient Brief (Marathi)
-                          </span>
-                          {clinicalBrief.cleanSource && (
-                            <span className="font-data text-[10px] text-[var(--text-muted)]">
-                              {clinicalBrief.cleanSource}
-                            </span>
-                          )}
-                        </div>
-                        <p
-                          lang="mr"
-                          className="text-[14px] leading-relaxed text-[var(--ink-darkest)]"
-                        >
-                          {clinicalBrief.cleanMr ||
-                            clinicalBrief.transcriptMr ||
-                            clinicalBrief.briefText}
-                        </p>
-                      </div>
+                      {translationView.status === 'ready' &&
+                      translationView.showEnglishBesideMarathi &&
+                      translationView.englishText ? (
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/50 px-3 py-2.5">
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="overline-label text-[10px] text-[var(--ink)]">
+                                Patient Brief (Marathi)
+                              </span>
+                              {activeClinicalBrief.cleanSource && (
+                                <span className="font-data text-[10px] text-[var(--text-muted)]">
+                                  {activeClinicalBrief.cleanSource}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              lang="mr"
+                              className="text-[14px] leading-relaxed text-[var(--ink-darkest)]"
+                            >
+                              {translationView.marathiText}
+                            </p>
+                          </div>
 
-                      {clinicalBrief.translateStatus === 'unavailable_mismatch' ? (
-                        <div
-                          data-testid="translation-mismatch-warning"
-                          role="alert"
-                          className="rounded-[8px] border border-[var(--warning)]/35 bg-[var(--warning-bg)] px-3 py-2 text-[12px] text-[var(--warning)]"
-                        >
-                          <p className="font-semibold">
-                            Translation hidden — entity mismatch warning
-                          </p>
-                          <p className="mt-0.5">
-                            Numbers or drug names in English translation did not match the Marathi source. Rely on the Marathi brief or Show Original.
-                          </p>
+                          <div
+                            data-testid="english-brief-panel"
+                            className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--white)]/85 px-3 py-2.5"
+                          >
+                            <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="overline-label text-[10px] text-[var(--text-muted)]">
+                                English Brief
+                              </span>
+                              <TranslationStatusBadge status="ready" />
+                            </div>
+                            <p
+                              lang="en"
+                              className="text-[13px] leading-relaxed text-[var(--ink-darkest)]"
+                            >
+                              {translationView.englishText}
+                            </p>
+                          </div>
                         </div>
-                      ) : clinicalBrief.translateStatus === 'pending' ? (
-                        <p
-                          data-testid="translation-pending-badge"
-                          className="font-data rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/35 px-3 py-2 text-[12px] text-[var(--text-muted)]"
-                        >
-                          English translation pending
-                        </p>
-                      ) : clinicalBrief.briefEn ? (
-                        <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--white)]/80 px-3 py-2">
-                          <span className="overline-label block text-[10px] text-[var(--text-muted)]">
-                            English Brief
-                          </span>
-                          <p className="mt-0.5 text-[13px] leading-snug text-[var(--ink)]">
-                            {clinicalBrief.briefEn}
-                          </p>
-                        </div>
-                      ) : clinicalBrief.translateStatus === 'unavailable' ? (
-                        <p className="font-data rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/35 px-3 py-2 text-[12px] text-[var(--text-muted)]">
-                          English translation unavailable
-                        </p>
-                      ) : null}
+                      ) : (
+                        <>
+                          <div className="rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/50 px-3 py-2.5">
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="overline-label text-[10px] text-[var(--ink)]">
+                                Patient Brief (Marathi)
+                              </span>
+                              {activeClinicalBrief.cleanSource && (
+                                <span className="font-data text-[10px] text-[var(--text-muted)]">
+                                  {activeClinicalBrief.cleanSource}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              lang="mr"
+                              className="text-[14px] leading-relaxed text-[var(--ink-darkest)]"
+                            >
+                              {translationView.marathiText}
+                            </p>
+                          </div>
+
+                          {translationView.status === 'unavailable_mismatch' ? (
+                            <div
+                              data-testid="translation-mismatch-warning"
+                              role="alert"
+                              className="rounded-[8px] border border-[var(--warning)]/35 bg-[var(--warning-bg)] px-3 py-2 text-[12px] text-[var(--warning)]"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <TranslationStatusBadge
+                                  status="unavailable_mismatch"
+                                  testId="translation-mismatch-badge"
+                                />
+                                <span className="font-semibold">
+                                  Translation hidden — entity mismatch
+                                </span>
+                              </div>
+                              <p className="mt-1">
+                                {translationView.warningText}
+                              </p>
+                            </div>
+                          ) : translationView.status === 'unavailable' ? (
+                            <div
+                              data-testid="translation-unavailable-warning"
+                              role="status"
+                              className="rounded-[8px] border border-[var(--warning)]/30 bg-[var(--warning-bg)]/60 px-3 py-2 text-[12px] text-[var(--warning)]"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <TranslationStatusBadge
+                                  status="unavailable"
+                                  testId="translation-unavailable-badge"
+                                />
+                              </div>
+                              <p className="mt-1 text-[var(--ink)]">
+                                {translationView.warningText}
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border-soft)] bg-[var(--canvas-deep)]/35 px-3 py-2">
+                              <TranslationStatusBadge status="pending" />
+                            </div>
+                          )}
+                        </>
+                      )}
 
                       {briefChips.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -1980,7 +2130,7 @@ export default function PatientConsultationPage() {
                     <div
                       data-testid="doctor-teachback-panel"
                       className={
-                        clinicalBrief || mobileIntake
+                        activeClinicalBrief || mobileIntake
                           ? 'mt-3 border-t border-[var(--border-soft)] pt-2.5 text-[13px]'
                           : 'text-[13px]'
                       }

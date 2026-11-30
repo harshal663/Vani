@@ -1,12 +1,42 @@
-// purpose: Minimal service worker caching the patient app shell and latest care plan payload for offline replay.
+// purpose: Service worker caching the patient app shell, latest care plan payload, and TTS audio assets for offline replay.
 const SHELL_CACHE = "vani-patient-shell-v1";
 const CARE_PLAN_CACHE = "vani-patient-careplan-v1";
+const AUDIO_CACHE = "vani-patient-audio-v1";
 const SHELL_ASSETS = [
   "/",
   "/manifest.json",
   "/icons/vani-icon-192.svg",
   "/icons/vani-icon-512.svg",
 ];
+
+function isTtsAudioPathname(pathname) {
+  return pathname.startsWith("/v1/tts/audio/") || pathname.startsWith("/tts/");
+}
+
+function isCacheableTtsUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      isTtsAudioPathname(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function cacheAudioUrlIfMissing(cache, rawUrl) {
+  if (!isCacheableTtsUrl(rawUrl)) return;
+  const resolvedUrl = new URL(rawUrl, self.location.origin).href;
+  const existing = await cache.match(resolvedUrl);
+  if (existing) return;
+
+  const response = await fetch(resolvedUrl);
+  if (response.ok && response.status === 200) {
+    await cache.put(resolvedUrl, response.clone());
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -24,7 +54,12 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== SHELL_CACHE && key !== CARE_PLAN_CACHE)
+            .filter(
+              (key) =>
+                key !== SHELL_CACHE &&
+                key !== CARE_PLAN_CACHE &&
+                key !== AUDIO_CACHE
+            )
             .map((key) => caches.delete(key))
         )
       )
@@ -52,6 +87,21 @@ self.addEventListener("message", (event) => {
             .then((cache) => cache.delete(`/_offline/care-plan/${encodeURIComponent(data.key)}`))
         : caches.delete(CARE_PLAN_CACHE)
     );
+  } else if (data.type === "CACHE_TTS_AUDIO") {
+    const urls = Array.isArray(data.urls)
+      ? data.urls
+      : typeof data.url === "string"
+        ? [data.url]
+        : [];
+    if (urls.length === 0) return;
+
+    event.waitUntil(
+      caches.open(AUDIO_CACHE).then((cache) =>
+        Promise.allSettled(urls.map((u) => cacheAudioUrlIfMissing(cache, u)))
+      )
+    );
+  } else if (data.type === "CLEAR_TTS_AUDIO") {
+    event.waitUntil(caches.delete(AUDIO_CACHE));
   }
 });
 
@@ -67,6 +117,42 @@ self.addEventListener("fetch", (event) => {
       caches.open(CARE_PLAN_CACHE).then((cache) =>
         cache.match(url.pathname).then((cached) => cached || Response.error())
       )
+    );
+    return;
+  }
+
+  // CacheFirst for immutable /v1/tts/audio/* and StaleWhileRevalidate for /tts/* prompts (including cross-origin apiBase)
+  if (isTtsAudioPathname(url.pathname)) {
+    const isPrerenderedPrompt = url.pathname.startsWith("/tts/");
+    const isRangeRequest = request.headers.has("range");
+
+    event.respondWith(
+      caches.open(AUDIO_CACHE).then(async (cache) => {
+        const cached =
+          (await cache.match(request)) || (await cache.match(url.href));
+
+        const networkPromise = fetch(request)
+          .then((response) => {
+            if (response.ok && response.status === 200) {
+              void cache.put(url.href, response.clone());
+            }
+            return response;
+          })
+          .catch(() => null);
+
+        if (cached && !isRangeRequest) {
+          if (isPrerenderedPrompt) {
+            event.waitUntil(networkPromise);
+          }
+          return cached;
+        }
+
+        const networkResponse = await networkPromise;
+        if (networkResponse) {
+          return networkResponse;
+        }
+        return cached || Response.error();
+      })
     );
     return;
   }

@@ -10,7 +10,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "pnpm run test:logic",
-    "test:logic": "node --experimental-strip-types src/lib/__tests__/marathiTemplates.test.ts && node --experimental-strip-types src/lib/__tests__/patientModules.test.ts && node --experimental-strip-types src/lib/__tests__/teachbackReducer.test.ts"
+    "test:logic": "node --experimental-strip-types src/lib/__tests__/marathiTemplates.test.ts && node --experimental-strip-types src/lib/__tests__/patientModules.test.ts && node --experimental-strip-types src/lib/__tests__/teachbackReducer.test.ts && node --experimental-strip-types src/lib/__tests__/ttsPlayback.test.ts && pnpm exec tsx src/lib/__tests__/bugfixModules.test.ts"
   },
   "dependencies": {
     "@vani/api-client": "workspace:*",

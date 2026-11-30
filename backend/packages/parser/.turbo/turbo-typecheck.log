@@ -1,4 +1,4 @@
 
-> @vani/parser@1.0.0 typecheck /Users/piyush/Vani/packages/parser
+> @vani/parser@1.0.0 typecheck /Users/piyush/Vani/backend/packages/parser
 > tsc --noEmit
 

@@ -1,48 +1,85 @@
+# purpose: Local full-stack Docker Compose orchestration for Vani API Worker, Patient PWA (:3000), and Doctor Console (:3001).
 services:
-  doctor:
-    container_name: vani-doctor
+  api:
+    container_name: vani-api
     build:
-      context: ./apps/doctor
-      dockerfile: Dockerfile
-      target: dev
+      context: .
+      dockerfile: docker/api.Dockerfile
     ports:
-      - "3000:3000"
+      - "127.0.0.1:8787:8787"
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - NODE_ENV=development
-      - WATCHPACK_POLLING=true
-      - NEXT_PUBLIC_PATIENT_APP_URL=http://localhost:5173
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001}
+      DEBUG_TRACE: ${DEBUG_TRACE:-false}
+      REFINE_SKIP_MAX_GRAPHEMES: ${REFINE_SKIP_MAX_GRAPHEMES:-250}
+      WRANGLER_SEND_METRICS: "false"
     volumes:
-      - ./apps/doctor:/app
-      - /app/node_modules
-      - /app/.next
+      - vani_wrangler_data:/data/wrangler
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ > /dev/null 2>&1 || exit 1"]
-      interval: 15s
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8787/v1/health >/dev/null || exit 1"]
+      interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 20s
+      retries: 12
+      start_period: 25s
 
   patient:
     container_name: vani-patient
     build:
-      context: ./apps/patient
-      dockerfile: Dockerfile
-      target: dev
+      context: .
+      dockerfile: docker/patient.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8787}
+        NEXT_PUBLIC_DEBUG_AUDIO: ${NEXT_PUBLIC_DEBUG_AUDIO:-false}
+        NEXT_PUBLIC_SHOW_PROVIDER_BANNER: ${NEXT_PUBLIC_SHOW_PROVIDER_BANNER:-false}
     ports:
-      - "5173:5173"
+      - "127.0.0.1:3000:3000"
     environment:
-      - NODE_ENV=development
-      - WATCHPACK_POLLING=true
-      - NEXT_PUBLIC_DOCTOR_API_URL=http://localhost:3000
-    volumes:
-      - ./apps/patient:/app
-      - /app/node_modules
-      - /app/.next
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8787}
+      NEXT_PUBLIC_DEBUG_AUDIO: ${NEXT_PUBLIC_DEBUG_AUDIO:-false}
+      NEXT_PUBLIC_SHOW_PROVIDER_BANNER: ${NEXT_PUBLIC_SHOW_PROVIDER_BANNER:-false}
     depends_on:
-      - doctor
+      api:
+        condition: service_healthy
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5173/ > /dev/null 2>&1 || exit 1"]
-      interval: 15s
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ >/dev/null || exit 1"]
+      interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 20s
+      retries: 10
+      start_period: 15s
+
+  doctor:
+    container_name: vani-doctor
+    build:
+      context: .
+      dockerfile: docker/doctor.Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8787}
+        NEXT_PUBLIC_PATIENT_APP_URL: ${NEXT_PUBLIC_PATIENT_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_SHOW_PROVIDER_BANNER: ${NEXT_PUBLIC_SHOW_PROVIDER_BANNER:-false}
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8787}
+      NEXT_PUBLIC_PATIENT_APP_URL: ${NEXT_PUBLIC_PATIENT_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_SHOW_PROVIDER_BANNER: ${NEXT_PUBLIC_SHOW_PROVIDER_BANNER:-false}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+volumes:
+  vani_wrangler_data:
+    name: vani_wrangler_data

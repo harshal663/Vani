@@ -1,7 +1,7 @@
 // purpose: Contract tests validating all /v1 endpoints, problem+json error codes, WebSocket events, and openapi.yaml against @vani/schema.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import {
   buildOpenApiDocument,
@@ -74,7 +74,7 @@ async function expectProblem(
 }
 
 describe('Contract suite: openapi.yaml, /v1 responses, problem+json errors, and WS events', () => {
-  it('keeps docs/CONTRACTS/openapi.yaml synchronized with @vani/schema and covers all 18 paths', () => {
+  it('keeps docs/CONTRACTS/openapi.yaml synchronized with @vani/schema and covers all 19 paths', () => {
     const yamlRaw = readFileSync(resolve(REPO_ROOT, 'docs/CONTRACTS/openapi.yaml'), 'utf8');
     const parsedYaml = parseYaml(yamlRaw) as {
       openapi: string;
@@ -84,14 +84,14 @@ describe('Contract suite: openapi.yaml, /v1 responses, problem+json errors, and 
 
     expect(parsedYaml.openapi).toBe('3.1.0');
     expect(Object.keys(parsedYaml.paths).sort()).toEqual(Object.keys(generated.paths).sort());
-    expect(Object.keys(parsedYaml.paths)).toHaveLength(18);
+    expect(Object.keys(parsedYaml.paths)).toHaveLength(19);
 
     for (const [pathKey, ops] of Object.entries(generated.paths)) {
       expect(Object.keys(parsedYaml.paths[pathKey] ?? {}).sort()).toEqual(Object.keys(ops).sort());
     }
   });
 
-  it('validates all 18 /v1 endpoint paths and all 7 WS events against @vani/schema', async () => {
+  it('validates all 19 /v1 endpoint paths and all 7 WS events against @vani/schema', async () => {
     const h = createWorkerHarness({
       REFINE_PROVIDER: 'mock',
       TRANSLATE_PROVIDER: 'fixture',
@@ -323,13 +323,20 @@ describe('Contract suite: openapi.yaml, /v1 responses, problem+json errors, and 
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get('content-type')).toContain('text/csv');
 
-    // 19. POST /v1/tts -> 501 application/problem+json
+    // 19. POST /v1/tts + GET /v1/tts/audio/{key} -> 501 application/problem+json when TTS_ENABLED=false
     const ttsRes = await h.req('/v1/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: 'सकाळी आणि रात्री जेवणानंतर घ्या.' }),
+      body: JSON.stringify({
+        kind: 'rx_item',
+        sessionId: created.sessionId,
+        itemIndex: 0,
+        lang: 'mr-IN',
+      }),
     });
     await expectProblem(ttsRes, 'NOT_INTEGRATED', 501);
+    const ttsAudioRes = await h.req(`/v1/tts/audio/${'0'.repeat(64)}.mp3`);
+    await expectProblem(ttsAudioRes, 'NOT_INTEGRATED', 501);
 
     // 20. DELETE /v1/sessions/{id} (emits session.closed)
     const delRes = await h.req(`/v1/sessions/${created.sessionId}`, {
@@ -344,9 +351,9 @@ describe('Contract suite: openapi.yaml, /v1 responses, problem+json errors, and 
     expect(seenEventNames).toEqual(new Set(WsEventNameSchema.options));
   });
 
-  it('produces valid application/problem+json for all 25 error codes in docs/CONTRACTS/errors.md', async () => {
+  it('produces valid application/problem+json for all 29 error codes in docs/CONTRACTS/errors.md', async () => {
     const errorSpec = parseErrorsMarkdown();
-    expect(errorSpec).toHaveLength(25);
+    expect(errorSpec).toHaveLength(29);
     expect(errorSpec.map((e) => e.code).sort()).toEqual([...ErrorCodeSchema.options].sort());
 
     const testedCodes = new Set<ErrorCode>();
@@ -774,15 +781,88 @@ describe('Contract suite: openapi.yaml, /v1 responses, problem+json errors, and 
       testedCodes
     );
 
-    // 23. NOT_INTEGRATED (501)
+    // 23. NOT_INTEGRATED (501) + TTS_* (422, 429, 502, 503)
     await expectProblem(
       await h.req('/v1/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'सकाळी घ्या.' }),
+        body: JSON.stringify({ kind: 'prompt', promptId: 'consent', lang: 'mr-IN' }),
       }),
       'NOT_INTEGRATED',
       501,
+      testedCodes
+    );
+
+    await expectProblem(
+      await h.req(
+        '/v1/tts',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'arbitrary free text' }),
+        },
+        { TTS_ENABLED: 'true' }
+      ),
+      'TTS_TEXT_NOT_ALLOWED',
+      422,
+      testedCodes
+    );
+
+    await expectProblem(
+      await h.req(
+        '/v1/tts',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'prompt', promptId: 'consent', lang: 'mr-IN' }),
+        },
+        { TTS_ENABLED: 'true', GOOGLE_TTS_API_KEY: '' }
+      ),
+      'TTS_NOT_CONFIGURED',
+      503,
+      testedCodes
+    );
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('bad upstream', { status: 400 }));
+    try {
+      await expectProblem(
+        await h.req(
+          '/v1/tts',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'CF-Connecting-IP': '198.51.100.42',
+            },
+            body: JSON.stringify({ kind: 'prompt', promptId: 'consent', lang: 'mr-IN' }),
+          },
+          { TTS_ENABLED: 'true', GOOGLE_TTS_API_KEY: 'dummy-test-key', TTS_RATE_LIMIT_MAX: '1' }
+        ),
+        'TTS_UPSTREAM_ERROR',
+        502,
+        testedCodes
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    await expectProblem(
+      await h.req(
+        '/v1/tts',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '198.51.100.42',
+          },
+          body: JSON.stringify({ kind: 'prompt', promptId: 'consent', lang: 'mr-IN' }),
+        },
+        { TTS_ENABLED: 'true', GOOGLE_TTS_API_KEY: 'dummy-test-key', TTS_RATE_LIMIT_MAX: '1' }
+      ),
+      'TTS_QUOTA',
+      429,
       testedCodes
     );
 

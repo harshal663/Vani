@@ -44,8 +44,16 @@ import {
 } from '@vani/templates';
 import type { VaniDbRepo } from '../db/repo.js';
 import type { IntakeFunnelRecord, SessionRecord } from '../db/types.js';
+import {
+  countTraceGraphemes,
+  createWavTraceStream,
+  getProvidersMetadata,
+  isDebugTraceEnabled,
+  recordSessionTrace,
+  sanitizeTraceText,
+} from '../debug/index.js';
 import { requireAuth, sha256Hex } from '../middleware/auth.js';
-import type { AppEnv } from '../middleware/context.js';
+import type { AppEnv, Env } from '../middleware/context.js';
 import { ApiError } from '../middleware/error.js';
 import {
   buildKeywords,
@@ -77,6 +85,149 @@ const DEFAULT_MAX_STT_SECONDS_PER_SESSION = 240;
 const DEFAULT_MAX_AUDIO_SECONDS_INTAKE = 90;
 const DEFAULT_MAX_AUDIO_SECONDS_TEACHBACK = 20;
 const SYNC_TRANSLATE_WAIT_MS = 3_000;
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'MAX_TOKENS',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+]);
+
+function recordRefineTraceEvent(params: {
+  env: Env | undefined;
+  sessionId: string;
+  clinicId: string;
+  providerId: string;
+  refineResult: Awaited<ReturnType<ReturnType<typeof createProviders>['refine']['refine']>>;
+  fallbackEvent: GeminiFallbackEvent | null;
+  inputGraphemeLength: number;
+  rev: number;
+  state: string;
+  at: number;
+}): void {
+  if (!isDebugTraceEnabled(params.env)) return;
+  const { refineResult, fallbackEvent } = params;
+  const finishReason =
+    fallbackEvent?.code === 'REFINE_BLOCKED' &&
+    BLOCKED_FINISH_REASONS.has(fallbackEvent.reason)
+      ? fallbackEvent.reason
+      : refineResult.source === 'llm'
+        ? 'STOP'
+        : null;
+  const skipReason =
+    refineResult.source === 'rules-short'
+      ? 'short_transcript'
+      : (fallbackEvent?.reason ?? null);
+  recordSessionTrace(
+    params.env,
+    params.sessionId,
+    {
+      stage: 'refine',
+      ts: params.at,
+      provider: params.providerId,
+      source: refineResult.source,
+      skipReason: skipReason ? sanitizeTraceText(skipReason, 120) : null,
+      fidelityPass: fallbackEvent ? false : refineResult.checks.pass,
+      fidelityFailures: fallbackEvent?.failures ?? refineResult.checks.failures,
+      fallbackCode: fallbackEvent?.code ?? null,
+      finishReason,
+      usage: refineResult.usage,
+      model: refineResult.model,
+      promptVersion: refineResult.prompt_version,
+      graphemeLength: countTraceGraphemes(refineResult.clean_mr),
+      inputGraphemeLength: params.inputGraphemeLength,
+      rev: params.rev,
+      state: params.state,
+    },
+    params.clinicId
+  );
+}
+
+interface SpeculativeTranslationEntry {
+  cleanMr: string;
+  provider: string;
+  task: Promise<{
+    briefEn: string | null;
+    translateStatus: TranslateStatus;
+    translateProvider: string;
+  }>;
+}
+
+const speculativeTranslationTasks = new Map<string, SpeculativeTranslationEntry>();
+
+function startSpeculativeTranslation(params: {
+  sessionId: string;
+  clinicId?: string;
+  env?: Env;
+  cleanMr: string;
+  sourceLang: LangCode;
+  drugs: readonly DrugEntry[];
+  translatePort: ReturnType<typeof createProviders>['translate'];
+}): SpeculativeTranslationEntry['task'] {
+  const existing = speculativeTranslationTasks.get(params.sessionId);
+  if (
+    existing &&
+    existing.cleanMr === params.cleanMr &&
+    existing.provider === params.translatePort.providerName
+  ) {
+    return existing.task;
+  }
+
+  const task = runVerifiedTranslation({
+    cleanMr: params.cleanMr,
+    sourceLang: params.sourceLang,
+    drugs: params.drugs,
+    translatePort: params.translatePort,
+    traceCtx: params.env
+      ? { env: params.env, sessionId: params.sessionId, clinicId: params.clinicId }
+      : undefined,
+  }).catch(() => ({
+    briefEn: null,
+    translateStatus: 'unavailable' as const,
+    translateProvider: params.translatePort.providerName,
+  }));
+
+  if (speculativeTranslationTasks.size >= 128) {
+    const firstKey = speculativeTranslationTasks.keys().next().value;
+    if (firstKey) speculativeTranslationTasks.delete(firstKey);
+  }
+  speculativeTranslationTasks.set(params.sessionId, {
+    cleanMr: params.cleanMr,
+    provider: params.translatePort.providerName,
+    task,
+  });
+  return task;
+}
+
+function takeOrRunVerifiedTranslation(params: {
+  sessionId: string;
+  clinicId?: string;
+  env?: Env;
+  cleanMr: string;
+  sourceLang: LangCode;
+  drugs: readonly DrugEntry[];
+  translatePort: ReturnType<typeof createProviders>['translate'];
+}): SpeculativeTranslationEntry['task'] {
+  const existing = speculativeTranslationTasks.get(params.sessionId);
+  speculativeTranslationTasks.delete(params.sessionId);
+  if (
+    existing &&
+    existing.cleanMr === params.cleanMr &&
+    existing.provider === params.translatePort.providerName
+  ) {
+    return existing.task;
+  }
+  return runVerifiedTranslation({
+    cleanMr: params.cleanMr,
+    sourceLang: params.sourceLang,
+    drugs: params.drugs,
+    translatePort: params.translatePort,
+    traceCtx: params.env
+      ? { env: params.env, sessionId: params.sessionId, clinicId: params.clinicId }
+      : undefined,
+  });
+}
 
 function randomHex(byteCount: number): string {
   const bytes = new Uint8Array(byteCount);
@@ -146,6 +297,11 @@ async function runVerifiedTranslation(params: {
   sourceLang: LangCode;
   drugs: readonly DrugEntry[];
   translatePort: ReturnType<typeof createProviders>['translate'];
+  traceCtx?: {
+    env?: Env;
+    sessionId: string;
+    clinicId?: string;
+  };
 }): Promise<{
   briefEn: string | null;
   translateStatus: TranslateStatus;
@@ -158,6 +314,22 @@ async function runVerifiedTranslation(params: {
   });
 
   if (tr.translateStatus !== 'ready' || !tr.briefEn) {
+    if (params.traceCtx && isDebugTraceEnabled(params.traceCtx.env)) {
+      recordSessionTrace(
+        params.traceCtx.env,
+        params.traceCtx.sessionId,
+        {
+          stage: 'translate',
+          ts: nowEpochSec(),
+          provider: tr.provider,
+          translateStatus: tr.translateStatus,
+          hasBriefEn: false,
+          briefEnLength: 0,
+          entityCheck: null,
+        },
+        params.traceCtx.clinicId
+      );
+    }
     return {
       briefEn: null,
       translateStatus: tr.translateStatus,
@@ -170,6 +342,31 @@ async function runVerifiedTranslation(params: {
     translatedText: tr.briefEn,
     drugMatcher: params.drugs,
   });
+
+  if (params.traceCtx && isDebugTraceEnabled(params.traceCtx.env)) {
+    recordSessionTrace(
+      params.traceCtx.env,
+      params.traceCtx.sessionId,
+      {
+        stage: 'translate',
+        ts: nowEpochSec(),
+        provider: tr.provider,
+        translateStatus: check.status === 'ready' ? 'ready' : 'unavailable_mismatch',
+        hasBriefEn: check.status === 'ready',
+        briefEnLength: tr.briefEn.length,
+        entityCheck: {
+          ok: check.ok,
+          status: check.status,
+          reasons: check.reasons,
+          sourceNumberCount: check.sourceNumbers.length,
+          translatedNumberCount: check.translatedNumbers.length,
+          sourceDrugCount: check.sourceDrugs.length,
+          translatedDrugCount: check.translatedDrugs.length,
+        },
+      },
+      params.traceCtx.clinicId
+    );
+  }
 
   if (check.status !== 'ready') {
     return {
@@ -297,14 +494,50 @@ async function maybeDeliverTimedOutIntake(
     },
   });
 
+  let delivered = outcome.intake;
+  const providers = createProviders(c.env);
+  if (providers.translate.providerName !== 'pending') {
+    const drugs = await resolveSessionDrugs(c, session.dictionaryVersion);
+    const tr = await takeOrRunVerifiedTranslation({
+      sessionId: session.sessionId,
+      clinicId: session.clinicId,
+      env: c.env,
+      cleanMr: delivered.cleanMr,
+      sourceLang: session.lang,
+      drugs,
+      translatePort: providers.translate,
+    });
+    delivered = await applyTranslationToDeliveredIntake({
+      c,
+      repo,
+      record: delivered,
+      session,
+      result: tr,
+      at: nowEpochSec(),
+    });
+  }
+
   await emitToSessionRoom(c.env, session.sessionId, {
     event: 'intake.brief',
     sessionId: session.sessionId,
     ts: now,
-    payload: outcome.intake.brief,
+    payload: delivered.brief,
   });
 
-  return outcome.intake;
+  if (delivered.translateStatus !== 'pending') {
+    await emitToSessionRoom(c.env, session.sessionId, {
+      event: 'intake.translation_ready',
+      sessionId: session.sessionId,
+      ts: nowEpochSec(),
+      payload: {
+        briefEn: delivered.briefEn,
+        translateStatus: delivered.translateStatus,
+        translateProvider: delivered.translateProvider,
+      },
+    });
+  }
+
+  return delivered;
 }
 
 sessionRoutes.post('/sessions', requireAuth(['doctor']), async (c) => {
@@ -601,7 +834,13 @@ sessionRoutes.post('/sessions/:id/stt', requireAuth(['patient']), async (c) => {
   }
 
   const drugs = await resolveSessionDrugs(c, session.dictionaryVersion);
-  const keywords = buildKeywords(drugs, parsedPurpose.data);
+  const keywords = buildKeywords(drugs, parsedPurpose.data, { lang: session.lang });
+  const sessionBias =
+    session.lang === 'hi-IN'
+      ? ['Hindi']
+      : session.lang === 'en-IN'
+        ? ['English']
+        : ['Marathi'];
   const providers = createProviders(c.env, { dictionary: drugs });
 
   const rawContentLen = c.req.header('content-length');
@@ -609,15 +848,21 @@ sessionRoutes.post('/sessions/:id/stt', requireAuth(['patient']), async (c) => {
   const contentLength =
     Number.isFinite(parsedContentLen) && parsedContentLen >= 0 ? Math.trunc(parsedContentLen) : null;
   const mockUtteranceKey = c.req.header('X-Mock-Utterance')?.trim() || undefined;
+  const debugTrace = isDebugTraceEnabled(c.env);
+  const wavTap = debugTrace
+    ? createWavTraceStream(audioStream as ReadableStream<Uint8Array>)
+    : null;
+  const sttStartedMs = Date.now();
 
   let result;
   try {
     // Stream ReadableStream directly to SttPort without buffering or base64 encoding.
     result = await providers.stt.transcribe({
-      audio: audioStream as ReadableStream<Uint8Array>,
+      audio: wavTap ? wavTap.stream : (audioStream as ReadableStream<Uint8Array>),
       contentLength,
       maxAudioSeconds,
       lang: session.lang,
+      bias: sessionBias,
       keywords,
       purpose: parsedPurpose.data,
       qid,
@@ -626,9 +871,78 @@ sessionRoutes.post('/sessions/:id/stt', requireAuth(['patient']), async (c) => {
     });
   } catch (err) {
     if (isSttError(err)) {
+      if (debugTrace) {
+        const wavStats = wavTap?.getStats();
+        recordSessionTrace(
+          c.env,
+          sessionId,
+          {
+            stage: 'stt',
+            ts: nowEpochSec(),
+            status: 'error',
+            provider: providers.stt.providerId,
+            purpose: parsedPurpose.data,
+            qid,
+            bytes: contentLength ?? (wavStats?.observedBytes || null),
+            durationSec: null,
+            sampleRate: null,
+            channels: null,
+            bitsPerSample: null,
+            peak: wavStats?.peak ?? null,
+            rms: wavStats?.rms ?? null,
+            clippingCount: wavStats?.clippingCount ?? null,
+            sttLanguages: getProvidersMetadata(c.env).sttLanguages,
+            keywordsCount: keywords.length,
+            ms: Math.max(0, Date.now() - sttStartedMs),
+            text: null,
+            normalizedText: null,
+            detectedLanguage: null,
+            errorCode: err.code,
+          },
+          session.clinicId
+        );
+      }
       throw mapSttErrorToApiError(err);
     }
     throw err;
+  }
+
+  if (debugTrace) {
+    const wavStats = wavTap?.getStats();
+    const estimatedWavBytes =
+      44 +
+      Math.round(result.durationSec * result.sampleRate * result.channels * (result.bitsPerSample / 8));
+    const bytes = wavStats?.completed
+      ? wavStats.observedBytes
+      : (contentLength ?? estimatedWavBytes);
+    recordSessionTrace(
+      c.env,
+      sessionId,
+      {
+        stage: 'stt',
+        ts: nowEpochSec(),
+        status: 'ok',
+        provider: result.provider,
+        purpose: parsedPurpose.data,
+        qid,
+        bytes,
+        durationSec: result.durationSec,
+        sampleRate: result.sampleRate,
+        channels: result.channels,
+        bitsPerSample: result.bitsPerSample,
+        peak: wavStats?.peak ?? null,
+        rms: wavStats?.rms ?? null,
+        clippingCount: wavStats?.clippingCount ?? null,
+        sttLanguages: getProvidersMetadata(c.env).sttLanguages,
+        keywordsCount: keywords.length,
+        ms: Math.max(0, Math.round(result.ms)),
+        text: sanitizeTraceText(result.text),
+        normalizedText: sanitizeTraceText(result.normalizedText),
+        detectedLanguage: result.detectedLanguage,
+        errorCode: null,
+      },
+      session.clinicId
+    );
   }
 
   const postBudget = await consumeDoSttBudget(
@@ -849,6 +1163,34 @@ sessionRoutes.post('/sessions/:id/intake/refine', requireAuth(['patient']), asyn
     },
   });
 
+  // Start speculative translation while patient reviews chips (revealed only after approve/timeout).
+  if (providers.translate.providerName !== 'pending') {
+    const specDrugs = await resolveSessionDrugs(c, session.dictionaryVersion);
+    const specTask = startSpeculativeTranslation({
+      sessionId,
+      clinicId: session.clinicId,
+      env: c.env,
+      cleanMr: saved.cleanMr,
+      sourceLang: session.lang,
+      drugs: specDrugs,
+      translatePort: providers.translate,
+    });
+    waitUntilSafe(c, specTask.then(() => undefined));
+  }
+
+  recordRefineTraceEvent({
+    env: c.env,
+    sessionId,
+    clinicId: session.clinicId,
+    providerId: providers.refine.providerId,
+    refineResult,
+    fallbackEvent,
+    inputGraphemeLength: countTraceGraphemes(combinedRaw),
+    rev: saved.rev,
+    state: saved.state,
+    at,
+  });
+
   const payload = IntakeRefineResponseSchema.parse({
     sessionId,
     state: saved.state,
@@ -1063,7 +1405,10 @@ sessionRoutes.post('/sessions/:id/intake/confirm', requireAuth(['patient']), asy
 
   const providers = createProviders(c.env);
   const drugs = await resolveSessionDrugs(c, session.dictionaryVersion);
-  const translationTask = runVerifiedTranslation({
+  const translationTask = takeOrRunVerifiedTranslation({
+    sessionId,
+    clinicId: session.clinicId,
+    env: c.env,
     cleanMr: current.cleanMr,
     sourceLang: session.lang,
     drugs,
@@ -1363,6 +1708,19 @@ sessionRoutes.post('/sessions/:id/intake', requireAuth(['patient']), async (c) =
     },
   });
 
+  recordRefineTraceEvent({
+    env: c.env,
+    sessionId,
+    clinicId: session.clinicId,
+    providerId: providers.refine.providerId,
+    refineResult,
+    fallbackEvent: null,
+    inputGraphemeLength: countTraceGraphemes(body.transcript),
+    rev: refinedRecord.rev,
+    state: refinedRecord.state,
+    at,
+  });
+
   const confirmAt = nowEpochSec();
   const confirmMachine = createInitialIntakeState({
     state: refinedRecord.state,
@@ -1430,6 +1788,7 @@ sessionRoutes.post('/sessions/:id/intake', requireAuth(['patient']), async (c) =
     sourceLang: session.lang,
     drugs,
     translatePort: providers.translate,
+    traceCtx: { env: c.env, sessionId, clinicId: session.clinicId },
   });
 
   if (translation.translateStatus !== 'pending' || translation.briefEn !== null) {

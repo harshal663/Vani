@@ -238,9 +238,16 @@ export function checkRefine(
     output.fields.other ?? '',
   ].join(' ');
   const outputMedDrugs = new Set(drugMatcher.findDrugs(medFieldsText));
+  const cleanMrDrugs = new Set(drugMatcher.findDrugs(output.clean_mr));
+  const negativeDrugs = new Set(
+    drugMatcher.findDrugs((output.fields.negatives ?? []).filter((n) => n.trim().length > 0).join(' '))
+  );
+  const rawHasNegation = hasNegationMarker(raw);
 
   for (const drug of rawDrugs) {
-    if (!outputMedDrugs.has(drug)) {
+    const accountedInMedFields = outputMedDrugs.has(drug);
+    const accountedAsNegated = rawHasNegation && negativeDrugs.has(drug) && cleanMrDrugs.has(drug);
+    if (!accountedInMedFields && !accountedAsNegated) {
       failures.push('DRUG_LOST');
       break;
     }
